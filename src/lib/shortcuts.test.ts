@@ -236,3 +236,27 @@ describe("shortcut presets", () => {
     }
   });
 });
+
+describe("Ctrl+P prints the open message", () => {
+  it("is bound to Ctrl+P and Cmd+P in every preset and listed in the help", () => {
+    for (const preset of PRESETS) {
+      expect(matchShortcut(key("p", { ctrlKey: true }), idle, preset)?.id, preset).toBe("print");
+      expect(matchShortcut(key("p", { metaKey: true }), idle, preset)?.run, preset).toBe(true);
+      expect(shortcutsFor(preset).find((s) => s.id === "print")?.display, preset).toEqual(["Ctrl+P"]);
+    }
+  });
+
+  it("does not print while typing or while a dialog or the composer is open, and still blocks the WebView's print", () => {
+    expect(matchShortcut(key("p", { ctrlKey: true }), { typing: true, modalOpen: false })).toEqual({ id: "print", preventDefault: true, run: false });
+    expect(matchShortcut(key("p", { ctrlKey: true }), { typing: false, modalOpen: true })).toEqual({ id: "print", preventDefault: true, run: false });
+    expect(matchShortcut(key("p", { ctrlKey: true }), { typing: true, modalOpen: true, composerOnly: true })?.run).toBe(false);
+  });
+
+  it("runs from the reader when idle", () => {
+    expect(matchShortcut(key("p", { ctrlKey: true }), idle)).toEqual({ id: "print", preventDefault: true, run: true });
+  });
+
+  it("does not take Ctrl+Shift+P", () => {
+    expect(matchShortcut(key("p", { ctrlKey: true, shiftKey: true }), idle)).toBeNull();
+  });
+});

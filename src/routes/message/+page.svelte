@@ -4,7 +4,8 @@
   import { t } from "#lib/i18n";
   import { parseLocalEmlRoute, parseMessageRoute } from "#lib/message-windows";
   import { modals } from "#lib/modal-state.svelte";
-  import { blocksWebViewDefault } from "#lib/shortcuts";
+  import { blocksWebViewDefault, matchShortcut } from "#lib/shortcuts";
+  import { printMessageNow } from "#lib/message-actions";
   import type { MessageRef } from "#lib/types";
   import Icon from "#lib/components/Icon.svelte";
   import MessageWindow from "#lib/components/MessageWindow.svelte";
@@ -25,6 +26,15 @@
     if (event.key === "Escape" && !modals.open) {
       event.preventDefault();
       closeWindow();
+      return;
+    }
+    // Ctrl+P prints this window's message; never while typing. Other keys only get the WebView defaults blocked.
+    const target = event.target as HTMLElement | null;
+    const typing = !!target?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true']");
+    const match = matchShortcut(event, { typing, modalOpen: modals.open });
+    if (match?.id === "print") {
+      event.preventDefault();
+      if (match.run && ref) void printMessageNow(ref);
       return;
     }
     if (blocksWebViewDefault(event)) event.preventDefault();

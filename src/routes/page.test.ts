@@ -10,15 +10,26 @@ import { modals } from "#lib/modal-state.svelte";
 import { ui } from "#lib/ui.svelte";
 import type { Account } from "#lib/types";
 import Page from "./+page.svelte";
+import { printMessageNow } from "#lib/message-actions";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
+vi.mock("#lib/message-actions", async (importOriginal) => ({ ...(await importOriginal<typeof import("#lib/message-actions")>()), printMessageNow: vi.fn(() => Promise.resolve()) }));
 
+// Startup (mail.init) reloads the inbox a few ms after mount, and that reload closes the reader.
+// Left running, it can land inside a later test (or a later test's key press) and wipe the state it seeded.
+// Stubbed for every test here: these tests cover the page's handlers, not startup.
+let init: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   localStorage.clear();
   mail.prefs.setSidebarCollapsed(false);
   resetStore(mail);
+  init = vi.spyOn(mail, "init").mockResolvedValue(undefined);
+  mail.accounts.loaded = true; // what init sets after loading accounts; the page waits for it
 });
-afterEach(cleanup);
+afterEach(() => {
+  init.mockRestore();
+  cleanup();
+});
 
 describe("the page owns the one permanent-delete confirmation", () => {
   it("shows it for the pending rows, and Cancel drops the request without deleting", async () => {
@@ -68,7 +79,7 @@ describe("the page owns the one permanent-delete confirmation", () => {
     select(mail, mail.list.messages.map(rowKey));
     await mail.requestDelete();
     const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
-    await tick();
+    await vi.waitFor(() => expect(modals.open).toBe(true));
     await user.keyboard("{Control>}n{/Control}");
     expect(startCompose).not.toHaveBeenCalled();
     expect(mail.ui.addAccountOpen).toBe(false);
@@ -108,6 +119,61 @@ describe("the page owns the one permanent-delete confirmation", () => {
     expect(ui.settingsOpen).toBe(true);
     expect(screen.getByRole("dialog", { name: "Settings", hidden: true })).toBeTruthy();
     ui.settingsOpen = false;
+  });
+});
+
+describe("Ctrl+P prints the open message", () => {
+  beforeEach(() => {
+    vi.mocked(printMessageNow).mockClear(); // the mock is shared: count only this test's calls
+    mail.accounts.items = [{
+      id: "a",
+      email: "ada@example.com",
+      username: "ada@example.com",
+      displayName: "Ada",
+      imap: { host: "imap.example.com", port: 993, security: "tls" },
+      smtp: { host: "smtp.example.com", port: 465, security: "tls" },
+    } as Account];
+    const row = live("a", "INBOX", 7, 1, { seen: true, subject: "Plan" });
+    mail.list.current = { accountId: "a", folder: "INBOX" };
+    mail.list.messages = [row];
+    mail.reader.openKey = rowKey(row);
+    mail.reader.openRef = { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 7 };
+    mail.reader.detail = { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 7, subject: "Plan", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html: "", text: "body", attachments: [], remoteImages: "none", trackersBlocked: 0 } as never;
+  });
+
+  it("prints the message open in the reader", async () => {
+    const user = userEvent.setup();
+    render(Page);
+    // Wait for the reader to render and for the page's startup to settle, so no dialog swallows the key.
+    await screen.findByRole("heading", { name: "Plan" });
+    await vi.waitFor(() => expect(modals.open).toBe(false));
+    await vi.waitFor(() => expect(mail.reader.openRef).not.toBeNull());
+    await user.keyboard("{Control>}p{/Control}");
+    expect(printMessageNow).toHaveBeenCalledWith(expect.objectContaining({ accountId: "a", uid: 7 }));
+  });
+
+  it("prints as soon as the message is open, even while its body is still loading", async () => {
+    const user = userEvent.setup();
+    mail.reader.detail = null;
+    mail.reader.detailLoading = true;
+    render(Page);
+    await screen.findByRole("heading", { name: "Plan" });
+    await vi.waitFor(() => expect(modals.open).toBe(false));
+    await user.keyboard("{Control>}p{/Control}");
+    expect(printMessageNow).toHaveBeenCalledWith(expect.objectContaining({ accountId: "a", uid: 7 }));
+  });
+
+  it("does not print while typing in a field", async () => {
+    const user = userEvent.setup();
+    render(Page);
+    await screen.findByRole("heading", { name: "Plan" });
+    await vi.waitFor(() => expect(modals.open).toBe(false));
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    field.focus();
+    await user.keyboard("{Control>}p{/Control}");
+    field.remove();
+    expect(printMessageNow).not.toHaveBeenCalled();
   });
 });
 

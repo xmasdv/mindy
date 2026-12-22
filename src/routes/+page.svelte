@@ -14,6 +14,7 @@
   import { blocksWebViewDefault, matchShortcut } from "#lib/shortcuts";
   import { keyboard } from "#lib/keyboard.svelte";
   import { keyboardRows } from "#lib/list-actions";
+  import { printMessageNow } from "#lib/message-actions";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import { mail } from "#lib/store.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
@@ -240,6 +241,11 @@
         break;
       case "undoMove":
         void mail.undoLastMove();
+        break;
+      case "print":
+        // Prints as soon as a message is open, even while its body loads: printMessageNow fetches the message
+        // itself, so it needs only the open ref. With no message open this is a no-op.
+        if (mail.reader.openRef) void printMessageNow(mail.reader.openRef);
         break;
       case "next":
         mail.moveCursor(1);

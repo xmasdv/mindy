@@ -77,7 +77,7 @@ While Mindy runs, it keeps one extra connection per account (IMAP IDLE) to learn
 3. HTML mail is sanitized and scripts never run. Newsletters keep their safe layout (spacing, colors, borders, tables) but cannot load anything remote or run code. In dark themes, Mindy adapts light messages to match the dark theme while keeping images unchanged (you can turn this off in **Settings → Appearance → Show messages in dark mode when the theme is dark**). To view any individual message on a light sheet with its original colours, click **Show original colours** (sun icon) in the reader toolbar.
    **Zoom the message text:** hold <kbd>Ctrl</kbd> and scroll the mouse wheel over the reader, or press <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> while the reader has focus (<kbd>Ctrl</kbd>+<kbd>0</kbd> resets to 100%). Steps are 10% from 50% to 300%, a small indicator shows the level, and it is remembered. Only the message text zooms, not the app.
 4. Attachments are listed under the header. Choose **Save** next to one to pick a destination in the system save dialog; nothing is written until you choose a path. **Double-click** an attachment (or focus it and press **Enter**, or right-click it and choose **Open**) to open it with your default app. Mindy cleans unsafe filenames (stripping hidden direction-control characters), blocks programs and scripts (`.exe`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.js`, `.jar`, `.lnk`, `.hta`, `.appref-ms`, and similar) and double extensions such as `factura.pdf.exe` from **Open** (suggesting you save and inspect them instead), and asks **This file may be dangerous** before saving a risky filename (checked against the name you chose in the save dialog). On **Windows**, **Open** runs an in-memory **Windows AMSI** content scan before writing the temporary copy to disk, and both **Open** and **Save** mark the file with Mark-of-the-Web and run Windows Attachment Manager / antivirus verification; if Windows blocks it, Mindy deletes the file (or refuses to open it) and shows **Windows blocked this file** with the reason. Temporary copies live in Mindy's own temp folder, which is wiped on start and exit. On **Linux and macOS**, Mindy enforces the built-in filename sanitization and dangerous-extension checks. Opening is unavailable while a folder shows only the local index (read-only rows).
-5. Toolbar actions: **Reply**, **Reply all**, **Forward**, **Mark as unread**, **Flag**, **Archive**, **Mark as junk**, **Move to folder**, **Delete**, **Print / Save PDF**, **Export .eml**, and **Close** (<kbd>Esc</kbd>).
+5. Toolbar actions: **Reply**, **Reply all**, **Forward**, **Mark** (mark as unread or flag), **Archive**, **Move to folder**, **Delete**, then, after a separator, **Report spam** or **Not spam**, **Print / Save PDF**, **Export .eml** and **Show original** (a toggle that stays pressed while it is on). The actions that have room show as buttons; when the window is narrower, the ones at the end move into a **···** menu, one at a time as the width shrinks, and the **···** button appears only when something is inside it. **Close** is <kbd>Esc</kbd>.
 6. **Delete** moves a message to Trash; if you are already in Trash, deletion is permanent. Permanent deletion removes only the selected messages and needs a server with UIDPLUS; on a server without it Mindy refuses and explains why instead of risking other messages marked as deleted. If Mindy does not know which folder is the Trash of that account, nothing is deleted: it asks you to choose it (see [Special folders](#special-folders)).
 
 ### Conversations
@@ -291,7 +291,7 @@ Mindy recognizes an account's Trash, Junk, Drafts, Sent and Archive folders in t
 
 ## Print, save as PDF and export
 
-In an open message choose **Print / Save PDF**. The system print dialog opens, where you can choose a printer or a PDF destination. The print view is separate from the reader and always blocks remote content, even for trusted senders. Choose **Export .eml** to save the original message exactly as the server holds it; cancelling the save dialog saves nothing.
+In an open message choose **Print / Save PDF** (the printer icon in the toolbar, or <kbd>Ctrl</kbd>+<kbd>P</kbd>, <kbd>Cmd</kbd>+<kbd>P</kbd> on macOS, which never fires while you type). The system print dialog opens, where you can choose a printer or a PDF destination. The print view is separate from the reader and always blocks remote content, even for trusted senders. Choose **Export .eml** to save the original message exactly as the server holds it; cancelling the save dialog saves nothing.
 
 ## Opening `mailto:` links and `.eml` files
 
@@ -355,6 +355,7 @@ Choose a style in **Settings → General → Keyboard**: **Mindy** (the default,
 | Messages | Mark as read / unread | <kbd>M</kbd> |
 | Messages | Star / unstar | <kbd>S</kbd> |
 | Messages | Delete | <kbd>Delete</kbd> |
+| Messages | Print message | <kbd>Ctrl</kbd>+<kbd>P</kbd> |
 | Navigation | Next message | <kbd>↓</kbd>, <kbd>J</kbd> |
 | Navigation | Previous message | <kbd>↑</kbd>, <kbd>K</kbd> |
 | Navigation | Open message | <kbd>Enter</kbd> |

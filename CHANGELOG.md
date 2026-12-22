@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Print with <kbd>Ctrl</kbd>+<kbd>P</kbd>:** <kbd>Ctrl</kbd>+<kbd>P</kbd> (<kbd>Cmd</kbd>+<kbd>P</kbd> on macOS) prints the open message, in every keyboard style and in the message window. It does not fire while you type or when a dialog or the composer is open. The shortcut is listed in the keyboard help.
+- **Print and export from the message list:** the right-click menu of a single message has **Print / Save PDF** and **Export .eml**; both are disabled for a multi-selection.
+
+### Changed
+
+- **Reader toolbar shows its actions:** **Report spam / Not spam**, **Print / Save PDF**, **Export .eml** and **Show original** are icon buttons in the reader and the message window instead of being hidden in the **···** menu. Actions fold into **···** one at a time, from the end, as the window narrows, instead of at a single width breakpoint. **Show original** shows its on or off state.
+
+### Fixed
+
+- **The "more" dots were nearly invisible:** the **···** icon (in the reader and the sidebar account rows) now draws solid dots at the same weight as the other icons.
+
 ## [1.6.0] - 2026-12-22
 
 ### Added
