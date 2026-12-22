@@ -7,6 +7,7 @@
   import { addressListLabel, senderLabel, formatFullDate, formatListDate } from "#lib/format";
   import { t } from "#lib/i18n";
   import { accountColor, avatarColor, initials } from "#lib/avatar";
+  import { rowRef } from "#lib/mail/rows";
   import type { ListRow } from "#lib/types";
   import { showListAuthenticityMarker } from "#lib/sender-state";
   import Icon from "./Icon.svelte";
@@ -31,15 +32,17 @@
     showUnverifiedMarker?: boolean;
     /** A primary-button press that starts a pointer gesture (not on a button or input). */
     onpress: (event: PointerEvent) => void;
-    /** A click that is not on the star. */
+    /** A click that is not on an action button. */
     onchoose: (event: MouseEvent) => void;
-    /** A double-click that is not on the star. */
+    /** A double-click that is not on an action button. */
     onopenwindow?: (event: MouseEvent) => void;
     oncontext: (event: MouseEvent) => void;
     ontoggleflag: () => void;
+    ondelete: () => void;
   }
-  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, folderRole = null, showUnverifiedMarker = false, onpress, onchoose, onopenwindow, oncontext, ontoggleflag }: Props = $props();
+  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, folderRole = null, showUnverifiedMarker = false, onpress, onchoose, onopenwindow, oncontext, ontoggleflag, ondelete }: Props = $props();
 
+  const canDelete = $derived(rowRef(m) !== null);
   const unverifiedMarker = $derived(showListAuthenticityMarker(m.senderState, folderRole, showUnverifiedMarker));
 
   const person = $derived.by(() => {
@@ -59,7 +62,7 @@
   role="row"
   aria-rowindex={rowIndex}
   aria-selected={chosen}
-  class={["row", compact && "compact", !m.seen && "unread", cursor && "cursor", open && "open"]}
+  class={["row", compact && "compact", !compact && !m.preview && "no-preview", !m.seen && "unread", cursor && "cursor", open && "open"]}
   onpointerdown={(event) => {
     if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
     onpress(event);
@@ -70,7 +73,7 @@
     oncontext(event);
   }}
   onclick={(event) => {
-    // The star is a button in its own cell of this row: its click is the star's, not the row's.
+    // Action buttons sit in their own cell of this row: their clicks are theirs, not the row's.
     if ((event.target as Element).closest("button")) return;
     onchoose(event);
   }}
@@ -104,8 +107,8 @@
   </div>
   {#if !m.seen}<span class="sr-only">{t("messageList.row.unread")}</span>{/if}
   </div>
-  <!-- The star is its own cell: a button never sits inside the cell that selects the row. -->
-  <div role="gridcell" class="cell flag">
+  <!-- Action buttons sit in their own cell: buttons never sit inside the cell that selects the row. -->
+  <div role="gridcell" class="cell actions">
     <button
       type="button"
       tabindex="-1"
@@ -116,6 +119,18 @@
     >
       <Icon name="star" size={14} filled={m.flagged} />
     </button>
+    {#if canDelete}
+      <button
+        type="button"
+        tabindex="-1"
+        class="delete-btn"
+        aria-label={t("messageList.row.delete")}
+        title={t("messageList.row.delete")}
+        onclick={ondelete}
+      >
+        <Icon name="trash" size={14} />
+      </button>
+    {/if}
   </div>
 </div>
 
@@ -157,9 +172,7 @@
   }
   .row.compact .date {
     order: 5;
-  }
-  .row.compact .date {
-    margin-inline-end: 22px;
+    margin-inline-end: 52px;
   }
   /* Only while the list is driven from the keyboard (MessageList sets .kbd), never after a click. */
   :global(.list.kbd:focus-visible) .row.cursor {
@@ -204,6 +217,8 @@
     --row-muted: var(--selection-strong-muted);
     --row-dot: var(--selection-strong-dot);
     --row-flag: var(--selection-strong-flag);
+    --row-danger: var(--selection-strong-danger);
+    --row-danger-bg: var(--selection-strong-danger-bg);
   }
   .row.open:hover {
     background: var(--selection-strong-bg-hover);
@@ -334,20 +349,48 @@
     align-items: inherit;
     gap: 10px;
   }
-  /* The star cell sits over the right end of the second line (or the middle of a compact row). */
-  .cell.flag {
+  /* Action buttons sit below the date on the right (or inline on compact / preview-less rows). */
+  .cell.actions {
     position: absolute;
     inset-inline-end: 10px;
     top: 31px;
+    bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
   }
-  .row.compact .cell.flag {
+  .row:not(.compact):not(.no-preview) {
+    min-height: 90px;
+  }
+  .row.no-preview .cell.actions {
+    bottom: auto;
+    flex-direction: row;
+    gap: 8px;
+  }
+  .row.no-preview .line2 {
+    padding-inline-end: 52px;
+  }
+  .row.compact .cell.actions {
     top: 50%;
+    bottom: auto;
     transform: translateY(-50%);
+    flex-direction: row;
+    gap: 8px;
   }
   .line2 {
     padding-inline-end: 22px;
   }
-  .star {
+  .row:hover .preview,
+  .row:focus-within .preview {
+    mask-image: linear-gradient(to right, #000 calc(100% - 38px), transparent calc(100% - 24px));
+  }
+  .row:hover .preview:dir(rtl),
+  .row:focus-within .preview:dir(rtl) {
+    mask-image: linear-gradient(to left, #000 calc(100% - 38px), transparent calc(100% - 24px));
+  }
+  .star,
+  .delete-btn {
     display: grid;
     place-items: center;
     width: 20px;
@@ -361,7 +404,8 @@
     opacity: 0;
     transition:
       opacity var(--dur-fast) var(--ease),
-      color var(--dur-fast) var(--ease);
+      color var(--dur-fast) var(--ease),
+      background-color var(--dur-fast) var(--ease);
   }
   .row:hover .star,
   .row.cursor .star,
@@ -374,5 +418,13 @@
   }
   .star.on {
     color: var(--row-flag, var(--data-flagged));
+  }
+  .row:hover .delete-btn,
+  .row:focus-within .delete-btn {
+    opacity: 1;
+  }
+  .delete-btn:hover {
+    color: var(--row-danger, var(--status-danger));
+    background: var(--row-danger-bg, var(--status-danger-bg));
   }
 </style>

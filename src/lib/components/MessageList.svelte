@@ -584,6 +584,7 @@
               onopenwindow={() => openInWindow(m)}
               oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
               ontoggleflag={() => void mail.toggleFlagged([m.id])}
+              ondelete={() => void mail.requestDelete([m.id])}
             />
           {:else}
             <MessageRow
@@ -602,6 +603,7 @@
               onopenwindow={() => openInWindow(m)}
               oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
               ontoggleflag={() => void mail.toggleFlagged([m.id])}
+              ondelete={() => void mail.requestDelete([m.id])}
             />
           {/if}
         {/each}
