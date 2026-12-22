@@ -349,6 +349,8 @@ pub fn run() {
             commands::privacy::list_trusted_senders,
             commands::privacy::trust_sender,
             commands::privacy::untrust_senders,
+            commands::privacy::get_list_authenticity_marker,
+            commands::privacy::set_list_authenticity_marker,
             commands::messages::set_flag,
             commands::messages::move_messages,
             commands::messages::move_across_accounts,

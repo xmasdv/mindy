@@ -4,6 +4,7 @@
   import { accountColor, avatarColor, initials } from "#lib/avatar";
   import { rowRef } from "#lib/mail/rows";
   import type { ListRow } from "#lib/types";
+  import { showListAuthenticityMarker } from "#lib/sender-state";
   import Icon from "./Icon.svelte";
   import { domId } from "./MessageRow.svelte";
   import SenderAvatar from "./SenderAvatar.svelte";
@@ -21,6 +22,10 @@
     open: boolean;
     /** The account chip; set only in unified views. */
     account: { id: string; label: string; email: string } | null;
+    /** Resolved role of the row's folder (the unverified marker only shows in Inbox). */
+    folderRole?: string | null;
+    /** Whether the privacy setting for the Inbox unverified-sender marker is enabled. */
+    showUnverifiedMarker?: boolean;
     /** A primary-button press that starts a pointer gesture (not on a button or input). */
     onpress: (event: PointerEvent) => void;
     /** A click that is not on an action button. */
@@ -31,9 +36,10 @@
     ontoggleflag: () => void;
     ondelete: () => void;
   }
-  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, onpress, onchoose, onopenwindow, oncontext, ontoggleflag, ondelete }: Props = $props();
+  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, folderRole = null, showUnverifiedMarker = false, onpress, onchoose, onopenwindow, oncontext, ontoggleflag, ondelete }: Props = $props();
 
   const canDelete = $derived(rowRef(m) !== null);
+  const unverifiedMarker = $derived(showListAuthenticityMarker(m.senderState, folderRole, showUnverifiedMarker));
 
   const meta = $derived(m.state === "live" ? m.conversation : undefined);
   const count = $derived(meta?.count ?? 1);
@@ -89,6 +95,7 @@
         {:else}
           <span class="from">{sender()}</span>
         {/if}
+        {#if unverifiedMarker}<span class="auth-marker" title={t("auth.markerLabel")} role="img" aria-label={t("auth.markerLabel")}></span>{/if}
         {#if count > 1}
           <span class="conv-count num" aria-label={tp("conversation.count", count, { count })}>{count}</span>
         {/if}
@@ -302,6 +309,13 @@
   .answered {
     color: var(--row-muted, var(--text-secondary));
     display: grid;
+  }
+  .auth-marker {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--status-warning);
   }
   .date {
     flex: none;

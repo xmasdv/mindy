@@ -101,6 +101,20 @@ Manage trusted senders in **Settings → Privacy and security**: the list shows 
 
 **Junk folder:** messages in the Junk folder (the account's resolved Junk, whether detected or chosen in Special folders) never load remote images, even from a trusted sender or after **Show images**. The reader shows a short note instead of the buttons, and the rule is enforced when the message is read, not only in the interface. Use **Not spam** to move a message back to the Inbox, where the normal rules apply.
 
+## Sender authenticity
+
+Mindy shows whether your receiving mail server could confirm who sent a message, directly from the `Authentication-Results` header your server already added (no extra network lookups):
+
+- **Verified:** a discreet check next to the sender name. Hovering shows the authenticated domain.
+- **Unverified:** a calm warning below the sender naming the domain Mindy could not confirm.
+- **Via:** when another service authenticated the message on the sender's behalf (for example a mailing platform), Mindy shows **via** with the authenticating domain.
+- **Display-name spoof:** if the sender's display name contains an email address different from the actual sender address (for example `"bank@bank.com" <evil@example.test>`), Mindy shows a clear warning naming both addresses, even if the real domain passed authentication.
+- **Unknown:** when the server added no authentication header, or before Mindy has learned your server's header identity from incoming Inbox mail, nothing is shown.
+
+**Inbox list marker:** by default, Mindy shows a small warning dot next to unverified or spoofed senders in the Inbox list (never in Junk, Sent, or other folders, and never for messages with no authentication headers). Turn this on or off in **Settings → Privacy and security → Sender authenticity → Mark unverified senders in the list**.
+
+**Junk folder:** sender authenticity indicators are never shown in Junk.
+
 ## Sender logos
 
 Where a sender has a brand logo, Mindy shows it instead of the initials in the message list, the reader header and desktop notifications (notifications use a logo only once it has been saved, and only raster ones). Mindy looks for the logo once per sender domain (the BIMI record, then the website icon), saves the result on this computer and falls back to the initials when there is none. Only the domain is contacted, never your message or account; no Gravatar. In **Settings → Privacy and security → Sender logos** you can turn this off (**Show sender brand logos**; nothing is looked up and saved logos are hidden) or erase the saved logos (**Delete saved logos**).

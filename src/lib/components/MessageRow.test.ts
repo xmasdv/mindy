@@ -214,3 +214,87 @@ describe("MessageRow quick delete button", () => {
     expect(within(cached.container).getByRole("button", { name: "Delete message" })).toBeTruthy();
   });
 });
+
+describe("MessageRow unverified sender list marker", () => {
+  const baseProps = {
+    rowIndex: 1,
+    compact: false,
+    showRecipients: false,
+    selected: false,
+    cursor: false,
+    open: false,
+    account: null,
+    onpress: () => {},
+    onchoose: () => {},
+    oncontext: () => {},
+    ontoggleflag: () => {},
+    ondelete: () => {},
+  };
+
+  it("shows the marker only for unverified or spoofed messages in Inbox when the setting is on", () => {
+    const unverified = render(MessageRow, {
+      props: {
+        ...baseProps,
+        message: makeRow({ senderState: { kind: "unverified", fromDomain: "ddv.com.ar" } }),
+        folderRole: "inbox",
+        showUnverifiedMarker: true,
+      },
+    });
+    const dot = unverified.container.querySelector(".auth-marker");
+    expect(dot).not.toBeNull();
+    expect(dot?.getAttribute("aria-label")).toBe("Unverified sender");
+    unverified.unmount();
+
+    const spoofed = render(MessageRow, {
+      props: {
+        ...baseProps,
+        message: makeRow({ senderState: { kind: "spoofed", shown: "bank@bank.com", actual: "evil@x.com" } }),
+        folderRole: "inbox",
+        showUnverifiedMarker: true,
+      },
+    });
+    expect(spoofed.container.querySelector(".auth-marker")).not.toBeNull();
+    spoofed.unmount();
+  });
+
+  it("hides the marker when the setting is off, outside Inbox, or for unknown/verified/via states", () => {
+    const off = render(MessageRow, {
+      props: {
+        ...baseProps,
+        message: makeRow({ senderState: { kind: "unverified", fromDomain: "ddv.com.ar" } }),
+        folderRole: "inbox",
+        showUnverifiedMarker: false,
+      },
+    });
+    expect(off.container.querySelector(".auth-marker")).toBeNull();
+    off.unmount();
+
+    const junk = render(MessageRow, {
+      props: {
+        ...baseProps,
+        message: makeRow({ senderState: { kind: "unverified", fromDomain: "ddv.com.ar" } }),
+        folderRole: "junk",
+        showUnverifiedMarker: true,
+      },
+    });
+    expect(junk.container.querySelector(".auth-marker")).toBeNull();
+    junk.unmount();
+
+    for (const senderState of [
+      { kind: "unknown" } as const,
+      { kind: "verified", domain: "ddv.com.ar" } as const,
+      { kind: "via", fromDomain: "ddv.com.ar", viaDomain: "sendgrid.net" } as const,
+    ]) {
+      const view = render(MessageRow, {
+        props: {
+          ...baseProps,
+          message: makeRow({ senderState }),
+          folderRole: "inbox",
+          showUnverifiedMarker: true,
+        },
+      });
+      expect(view.container.querySelector(".auth-marker")).toBeNull();
+      view.unmount();
+    }
+  });
+});

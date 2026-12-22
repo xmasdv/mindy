@@ -23,6 +23,7 @@
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
   import SenderAvatar from "./SenderAvatar.svelte";
+  import SenderBadge from "./SenderBadge.svelte";
   import SpecialFoldersDialog from "./SpecialFoldersDialog.svelte";
   import TrackerNote from "./TrackerNote.svelte";
 
@@ -64,6 +65,7 @@
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
   const imagesOffered = $derived(canOfferImages(openRole));
   const spam = $derived(spamActions([openRole]));
+  const inJunk = $derived(openRole === "junk");
   const junkImages = $derived(openRole === "junk" && detail?.remoteImages === "shown");
   const senderEmail = $derived(detail?.from[0]?.email ?? "");
   const showDarkMailToggle = $derived(
@@ -443,6 +445,7 @@
                 <div class="from-line">
                   <span class="from-name">{addressLabel(headFrom) || t("common.unknownSender")}</span>
                   {#if headFrom?.name}<span class="from-email">&lt;{headFrom.email}&gt;</span>{/if}
+                  <SenderBadge state={detail.senderState} {inJunk} mode="inline" />
                 </div>
                 <dl class={["recipients", showAllRecipients && "all"]}>
                   {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{people(detail.to)}</dd>{/if}
@@ -460,6 +463,7 @@
                 <time class="date num" datetime={detail.date ?? undefined}>{formatFullDate(detail.date ?? null)}</time>
               </div>
             </div>
+            <SenderBadge state={detail.senderState} {inJunk} mode="banner" />
           </div>
         {/if}
 

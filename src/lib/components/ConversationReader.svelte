@@ -17,6 +17,7 @@
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
   import SenderAvatar from "./SenderAvatar.svelte";
+  import SenderBadge from "./SenderBadge.svelte";
   import TrackerNote from "./TrackerNote.svelte";
 
   interface Props {
@@ -78,6 +79,8 @@
   const composing = $derived(!!anchorDetail && mail.composer.inlineOpen);
   const head = $derived(anchorDetail ?? (anchorLoading ? summary : undefined));
   const headFrom = $derived(head?.from[0] ? contacts.resolveAddress(head.from[0]) : undefined);
+  const anchorInJunk = $derived(mail.folderRole(anchorRef.accountId, anchorRef.folder) === "junk");
+  const anchorSenderState = $derived(anchorDetail?.senderState ?? summary?.senderState);
   const imagesBlocked = $derived(anchorDetail?.remoteImages === "blocked");
   const senderEmail = $derived(anchorDetail?.from[0]?.email ?? "");
   const mailUsesLightSheet = $derived(showOriginal || showOriginalColours || !theme.darkMessages);
@@ -245,6 +248,7 @@
                 <span class="from-name">{t("common.unknownSender")}</span>
               {/if}
               {#if headFrom?.name}<span class="from-email">&lt;{headFrom.email}&gt;</span>{/if}
+              <SenderBadge state={anchorSenderState} inJunk={anchorInJunk} mode="inline" />
             </div>
             {#if anchorDetail}
               <dl class={["recipients", showAllRecipients && "all"]}>
@@ -266,6 +270,7 @@
             <time class="date num" datetime={head?.date ?? undefined}>{formatFullDate(head?.date ?? null)}</time>
           </div>
         </div>
+        <SenderBadge state={anchorSenderState} inJunk={anchorInJunk} mode="banner" />
       </div>
     {/if}
 
@@ -387,6 +392,7 @@
               {:else if detail}
                 {@const mFrom = detail.from[0] ? contacts.resolveAddress(detail.from[0]) : undefined}
                 {@const mRef = refOf(detail)}
+                {@const mInJunk = mail.folderRole(member.accountId, member.folder) === "junk"}
                 <div class="member-meta">
                   <div class="from-line">
                     {#if mFrom}
@@ -395,10 +401,12 @@
                     {:else}
                       <span class="from-name">{t("common.unknownSender")}</span>
                     {/if}
+                    <SenderBadge state={detail.senderState} inJunk={mInJunk} mode="inline" />
                     {#if detail.date}
                       <time class="date num" datetime={detail.date}>{formatFullDate(detail.date)}</time>
                     {/if}
                   </div>
+                  <SenderBadge state={detail.senderState} inJunk={mInJunk} mode="banner" />
                   {#if detail.to.length || detail.cc.length}
                     <dl class="recipients all">
                       {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{@render people(detail.to)}</dd>{/if}

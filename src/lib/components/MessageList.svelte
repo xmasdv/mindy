@@ -13,7 +13,7 @@
   import { errorDetail, userMessage } from "#lib/errors";
   import { showsSignInAgain } from "#lib/accounts-settings";
   import { t } from "#lib/i18n";
-  import { isActionable, rowAccountId, rowRef } from "#lib/mail/rows";
+  import { isActionable, rowAccountId, rowFolderName, rowRef } from "#lib/mail/rows";
   import { getListErrorMeta } from "#lib/mail/list";
   import { actionScopeText, conversationScopeCount, hasGroupedConversation } from "#lib/mail/conversations";
   import { folderLabel } from "#lib/format";
@@ -36,6 +36,13 @@
   import { defaultOptions, hasCriteria, loadScope, saveScope, toFilters, type SearchOptions } from "#lib/search-all";
 
   let { searchInput = $bindable() }: { searchInput?: HTMLInputElement } = $props();
+
+  function rowFolderRole(m: ListRow): string | null {
+    const folder = rowFolderName(m);
+    const role = mail.folderRole(rowAccountId(m), folder);
+    if (role) return role;
+    return folder.toUpperCase() === "INBOX" ? "inbox" : null;
+  }
 
   let listEl = $state<HTMLDivElement>();
   let sentinel = $state<HTMLDivElement>();
@@ -570,6 +577,8 @@
               cursor={mail.selection.cursorKey === m.id}
               open={mail.reader.openKey === m.id || mail.selection.selected.has(m.id)}
               account={chipOf(m)}
+              folderRole={rowFolderRole(m)}
+              showUnverifiedMarker={mail.prefs.listAuthenticityMarker}
               onpress={(event) => press(event, m.id)}
               onchoose={(event) => choose(event, m.id)}
               onopenwindow={() => openInWindow(m)}
@@ -587,6 +596,8 @@
               cursor={mail.selection.cursorKey === m.id}
               open={mail.reader.openKey === m.id || mail.selection.selected.has(m.id)}
               account={chipOf(m)}
+              folderRole={rowFolderRole(m)}
+              showUnverifiedMarker={mail.prefs.listAuthenticityMarker}
               onpress={(event) => press(event, m.id)}
               onchoose={(event) => choose(event, m.id)}
               onopenwindow={() => openInWindow(m)}
