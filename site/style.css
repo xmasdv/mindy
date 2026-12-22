@@ -91,9 +91,9 @@ p { margin: 0 0 var(--space-3); }
 .download { scroll-margin-top: 72px; }
 .dl-meta { margin: var(--space-3) 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
 .trust { margin: var(--space-2) 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
-.dl-notes { margin-top: var(--space-4); max-width: 60ch; }
-.dl-notes p { font-size: var(--text-sm); color: var(--status-warning); background: var(--status-warning-bg); border-radius: var(--radius-md); padding: 8px 12px; }
-.dl-notes p.after { color: var(--text-secondary); background: none; padding: 0; }
+.dl-help { margin-top: var(--space-3); max-width: 60ch; font-size: var(--text-sm); color: var(--text-secondary); }
+.dl-help summary { cursor: pointer; width: fit-content; text-decoration: underline; text-underline-offset: 3px; }
+.dl-help p { margin: var(--space-2) 0 0; }
 .dl-others { list-style: none; margin: var(--space-4) 0 0; padding: 0; display: flex; gap: var(--space-2) var(--space-3); flex-wrap: wrap; align-items: center; font-size: var(--text-sm); color: var(--text-secondary); }
 .dl-others li { display: inline-flex; }
 .dl-others .label { margin-right: 2px; }
