@@ -71,6 +71,7 @@ export function resetStore(mail: import("./store.svelte").MailStore) {
   mail.list.conversationCursor = null;
   mail.list.conversationMode = false;
   mail.prefs.conversations = false;
+  mail.prefs.listAuthenticityMarker = true;
   mail.list.emptyPage = null;
   mail.list.unifiedFailures = [];
   mail.list.unifiedAccounts.clear();

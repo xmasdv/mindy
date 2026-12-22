@@ -8,6 +8,7 @@
   import { t } from "#lib/i18n";
   import { accountColor, avatarColor, initials } from "#lib/avatar";
   import type { ListRow } from "#lib/types";
+  import { showListAuthenticityMarker } from "#lib/sender-state";
   import Icon from "./Icon.svelte";
   import SenderAvatar from "./SenderAvatar.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
@@ -24,6 +25,10 @@
     open: boolean;
     /** The account chip; set only in unified views. */
     account: { id: string; label: string; email: string } | null;
+    /** Resolved role of the row's folder (the unverified marker only shows in Inbox). */
+    folderRole?: string | null;
+    /** Whether the privacy setting for the Inbox unverified-sender marker is enabled. */
+    showUnverifiedMarker?: boolean;
     /** A primary-button press that starts a pointer gesture (not on a button or input). */
     onpress: (event: PointerEvent) => void;
     /** A click that is not on the star. */
@@ -33,7 +38,9 @@
     oncontext: (event: MouseEvent) => void;
     ontoggleflag: () => void;
   }
-  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, onpress, onchoose, onopenwindow, oncontext, ontoggleflag }: Props = $props();
+  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, folderRole = null, showUnverifiedMarker = false, onpress, onchoose, onopenwindow, oncontext, ontoggleflag }: Props = $props();
+
+  const unverifiedMarker = $derived(showListAuthenticityMarker(m.senderState, folderRole, showUnverifiedMarker));
 
   const person = $derived.by(() => {
     const raw = showRecipients ? m.to[0] : m.from[0];
@@ -85,6 +92,7 @@
     {:else}
       <span class="from">{sender()}</span>
     {/if}
+    {#if unverifiedMarker}<span class="auth-marker" title={t("auth.markerLabel")} role="img" aria-label={t("auth.markerLabel")}></span>{/if}
     {#if m.answered}<span class="answered" title={t("messageList.row.replied")}><Icon name="reply" size={12} label={t("messageList.row.replied")} /></span>{/if}
     {#if account}<span class="acct" title={account.email} style:--chip={accountColor(account.id)}><span class="acct-text" aria-hidden="true">{account.label}</span><span class="sr-only">{account.email}</span></span>{/if}
     <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
@@ -259,6 +267,13 @@
   .answered {
     color: var(--row-muted, var(--text-secondary));
     display: grid;
+  }
+  .auth-marker {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--status-warning);
   }
   .date {
     flex: none;
