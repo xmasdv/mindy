@@ -8,7 +8,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 [![CI](https://github.com/xmasdv/mindy/actions/workflows/ci.yml/badge.svg)](https://github.com/xmasdv/mindy/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version: 1.5.0](https://img.shields.io/badge/version-1.5.0-green.svg)](CHANGELOG.md)
+[![Version: 1.6.0](https://img.shields.io/badge/version-1.6.0-green.svg)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-stable-b7410e.svg?logo=rust)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/tauri-2-24c8db.svg?logo=tauri)](https://tauri.app)
 [![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte)](https://svelte.dev)
@@ -18,7 +18,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 </div>
 
-> **Status: 1.5.0, stable release.** Official builds include Windows installers (not yet code-signed), Linux `.deb` / `.AppImage` packages, and a universal macOS `.dmg` plus signed updater `.app.tar.gz` (ad-hoc signed). Please [report problems](https://github.com/xmasdv/mindy/issues/new/choose).
+> **Status: 1.6.0, stable release.** Official builds include Windows installers (not yet code-signed), Linux `.deb` / `.AppImage` packages, and a universal macOS `.dmg` plus signed updater `.app.tar.gz` (ad-hoc signed). Please [report problems](https://github.com/xmasdv/mindy/issues/new/choose).
 
 ## Why Mindy
 

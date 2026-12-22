@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
 ### Added
 
 - **Native `mailto:` links and local `.eml` file viewer:** Mindy now accepts `mailto:` URIs and `.eml` files on cold start, single-instance handoff (Windows/Linux), and macOS open events, registering `.eml` file associations and the macOS `mailto` scheme. Clicking a `mailto:` link opens a pre-filled compose window (`to`, `cc`, `bcc`, `subject`, `body`) without auto-sending and ignores unsafe parameters; opening a local `.eml` file renders it in a standalone read-only window through the same HTML sanitizer with remote images blocked and no server upload.
@@ -14,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Sender authenticity in the reader and Inbox list:** Mindy now shows the receiving server's authentication verdict next to the sender in the reader (including conversations and standalone message windows) using the same `Authentication-Results` check as trusted senders and brand logos, with no extra network lookups: a discreet check with the authenticated domain when verified, a calm warning when the sender could not be confirmed, a **via** label when authenticated through another domain (such as a mailing service), and a clear display-name spoof warning when a display name shows a different email address than the real sender. Messages without authentication headers or before the account's server identity is learned stay neutral, and Junk never shows a badge. A discreet warning dot also marks unverified senders in the Inbox list (on by default; toggle in **Settings → Privacy and security → Mark unverified senders in the list**).
 - **Tracker notice in the reader:** when a message contains remote tracking pixels (1×1 images, images hidden with inline CSS, or images from a small bundled offline list of dedicated tracking hosts), the reader shows a discreet note with the number of blocked trackers. Even after **Show images** or for a trusted sender, detected trackers stay stripped and never load. Detection is offline, reports only a per-message count (never host names), and is not stored.
 - **Microsoft 365 work and school accounts:** **Add account → Outlook / Hotmail** now offers a **Personal** vs **Work or school** choice so organizational Microsoft 365 mailboxes sign in via Microsoft Entra ID (`/organizations` OAuth 2.0 + PKCE, `outlook.office365.com:993`, `smtp.office365.com:587`) alongside existing personal Outlook.com/Hotmail/Live accounts. Mindy validates `tid`, `iss`, `aud`, and `exp` on Microsoft ID tokens (rejecting personal tokens on work sign-ins) and shows clear, actionable messages when an organization requires IT admin consent, blocks sign-in through Conditional Access, or has IMAP/SMTP AUTH disabled for the mailbox.
+
+### Changed
+
+- **Rust dependencies and TLS builder update:** bumped minor/patch Rust dependencies (including `tauri` and `rustls`) and migrated `tls.rs` to `rustls::ClientConfig::builder_with_provider`, enforcing the single platform-verifier trust boundary across all `rustls` builder entry points in `clippy.toml`.
 
 ## [1.5.0] - 2026-12-18
 
