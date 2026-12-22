@@ -325,6 +325,13 @@ pub async fn test_connection(account: &Account, credential: &Credential) -> AppR
     }
 }
 
+/// Returns true when an SMTP rejection indicates that SMTP AUTH is disabled
+/// for the tenant or mailbox (Exchange Online `535 5.7.139`).
+fn is_smtp_auth_disabled(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("5.7.139") || lower.contains("smtpclientauthentication is disabled")
+}
+
 /// Maps a lettre error to the typed errors the rest of Mindy speaks, from its
 /// structure (reply code, the `io::ErrorKind` underneath) and never from its
 /// text: a timeout is `Timeout`, a rejected login `Auth`, a connection that
@@ -346,7 +353,11 @@ fn classify_smtp_error(
         // 530 auth required, 534 mechanism too weak, 535 bad credentials, 538 encryption required.
         // 454 is a temporary auth failure and stays a transient Smtp error so it never pauses the account.
         return if matches!(code, 530 | 534 | 535 | 538) {
-            AppError::Auth(message)
+            if code == 535 && is_smtp_auth_disabled(&message) {
+                AppError::sign_in(crate::error::sign_in::AUTH_DISABLED, message)
+            } else {
+                AppError::Auth(message)
+            }
         } else {
             AppError::Smtp(message)
         };
@@ -984,6 +995,19 @@ mod tests {
             assert!(
                 matches!(err, AppError::Auth(_)),
                 "expected Auth for {reply:?}, got {err:?}"
+            );
+        }
+
+        // Exchange Online 535 5.7.139 / SmtpClientAuthentication disabled maps to sign_in::AUTH_DISABLED.
+        for reply in [
+            "535 5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Tenant.\r\n",
+            "535 5.7.3 Authentication unsuccessful [SmtpClientAuthentication is disabled for the Mailbox]\r\n",
+        ] {
+            let err = run_against("220 localhost ESMTP\r\n", Some(reply)).await;
+            assert_eq!(err.kind(), crate::error::ErrorKind::Auth);
+            assert_eq!(
+                err.detail().as_deref(),
+                Some(crate::error::sign_in::AUTH_DISABLED)
             );
         }
 

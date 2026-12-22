@@ -46,12 +46,15 @@ async fn collect_files(
     Ok(files)
 }
 
-/// Gmail and Sign in with Microsoft personal accounts file sent mail themselves;
-/// other accounts (including existing password accounts on `outlook.office365.com`)
-/// still need Mindy to APPEND the copy to Sent.
+/// Gmail and Sign in with Microsoft (personal and work) accounts file sent mail
+/// themselves; other accounts (including existing password accounts on
+/// `outlook.office365.com`) still need Mindy to APPEND the copy to Sent.
 fn should_append_sent(account: &Account) -> bool {
     !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST)
-        && account.auth != AuthMethod::MicrosoftOauth
+        && !matches!(
+            account.auth,
+            AuthMethod::MicrosoftOauth | AuthMethod::MicrosoftWorkOauth
+        )
 }
 
 #[tauri::command]
@@ -341,6 +344,14 @@ mod tests {
         assert!(
             !should_append_sent(&microsoft_oauth),
             "Microsoft OAuth accounts must skip Sent APPEND"
+        );
+
+        let mut microsoft_work_oauth = fixtures::account("a2w", "user@contoso.com");
+        microsoft_work_oauth.imap.host = MICROSOFT_IMAP_HOST.into();
+        microsoft_work_oauth.auth = AuthMethod::MicrosoftWorkOauth;
+        assert!(
+            !should_append_sent(&microsoft_work_oauth),
+            "Microsoft 365 work OAuth accounts must skip Sent APPEND"
         );
 
         let mut gmail = fixtures::account("a3", "user@gmail.com");
