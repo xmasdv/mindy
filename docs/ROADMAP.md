@@ -4,27 +4,27 @@ Phases are ordered by dependency, not dates. Items in later phases are intention
 
 | Phase | Status | Theme |
 |---|---|---|
-| 1.5.0 | Current | Usable, safe-by-default, always-online multi-account IMAP client |
+| 1.6.0 | Current | Usable, safe-by-default, always-online multi-account IMAP client |
 | 2. Hardening | Next (code-signing certificates) | Trust, distribution and real-world testing |
 | 3. Next features | In progress | Online contact sync, Google Calendar, richer unified views |
 | 4. Later | Ideas | Unscheduled |
 
-## Released through 1.5.0
+## Released through 1.6.0
 
 Implemented and documented in the [user guide](USER_GUIDE.md):
 
-- **Accounts:** generic IMAP/SMTP password accounts, Gmail OAuth (PKCE loopback, XOAUTH2), personal Microsoft OAuth (Outlook.com, Hotmail, Live, shipped in 1.1.0), and Microsoft 365 work and school OAuth ([#226](https://github.com/xmasdv/mindy/issues/226), unreleased on `main`); credentials in the OS credential store; server autodiscovery; edit, delete and reorder accounts in Settings → Accounts; **Sign in again** for expired or revoked OAuth tokens.
+- **Accounts:** generic IMAP/SMTP password accounts, Gmail OAuth (PKCE loopback, XOAUTH2), personal Microsoft OAuth (Outlook.com, Hotmail, Live, shipped in 1.1.0), and Microsoft 365 work and school OAuth ([#226](https://github.com/xmasdv/mindy/issues/226), shipped in 1.6.0); credentials in the OS credential store; server autodiscovery; edit, delete and reorder accounts in Settings → Accounts; **Sign in again** for expired or revoked OAuth tokens.
 - **Reading:** folder tree with unread badges, collapsible sidebar (`Ctrl+\`), unified **All inboxes** (Unread, Flagged, search across accounts, with an account chip), paged lists, previews for every message type, server-side search, optional **Conversations** ([#211](https://github.com/xmasdv/mindy/issues/211), shipped in 1.5.0), standalone message windows (double-click), a sanitized reader that uses the full pane width, dark-mode message rendering, reply inside the reader.
 - **Folders:** create, rename, move, delete, empty and **Mark all as read**; Trash, Junk, Drafts, Sent and Archive recognized in many languages and mappable per account.
 - **Writing:** rich-text composer with HTML and plain-text parts, attachments (25 MB), forwards with original attachments, server drafts, undo send (background send), recipient suggestions from the encrypted address book and this session, several HTML signatures with inline images and sender identities (aliases).
 - **Contacts ([#229](https://github.com/xmasdv/mindy/issues/229), [#230](https://github.com/xmasdv/mindy/issues/230)):** local encrypted address book (Contacts window `Ctrl+K`), saved contact names and initials in message lists, search results, and the reader, contact cards from any name with write/call/Teams/Meet/WhatsApp actions and matching-name **Add to existing**, favorites, groups, photos, vCard 2.1/3.0/4.0 and Google/Outlook CSV import with preview, and vCard 3.0/4.0 export with plain-text warning.
-- **Triage:** multi-select, drag to folders (also across accounts), archive, **Report spam / Not spam**, move, delete with confirmation before any permanent delete, and message rules applied by Mindy while it is open.
-- **Safety:** remote images blocked by default (never in Junk), trusted senders honored only for messages the server verified, warning before deceptive links, attachment name cleaning, risky-type confirmation, Windows AMSI pre-scan (shipped in 1.1.0) and Mark-of-the-Web / Attachment Manager verification of saved files, sender brand logos (BIMI and site icon) for verified senders only.
+- **Triage:** multi-select, drag to folders (also across accounts), archive, **Report spam / Not spam**, move, quick hover delete on message and conversation rows, session-only **Undo** (`Ctrl+Z`, [#218](https://github.com/xmasdv/mindy/issues/218), shipped in 1.6.0), delete with confirmation before any permanent delete, and message rules applied by Mindy while it is open.
+- **Safety:** remote images blocked by default (never in Junk), offline tracker-pixel detection and reader notice ([#222](https://github.com/xmasdv/mindy/issues/222), shipped in 1.6.0), sender authenticity badges (`Verified`/`Unverified`/`Via`/`Spoofed`) and Inbox list marker ([#215](https://github.com/xmasdv/mindy/issues/215), shipped in 1.6.0), trusted senders honored only for messages the server verified, warning before deceptive links, attachment name cleaning, risky-type confirmation, Windows AMSI pre-scan (shipped in 1.1.0) and Mark-of-the-Web / Attachment Manager verification of saved files, sender brand logos (BIMI and site icon) for verified senders only.
 - **Notifications:** IMAP IDLE Windows toasts with Reply, Flag and Delete, an unread badge on the taskbar icon and macOS Dock, and clicking one opens the message.
 - **Local data:** optional encrypted header index so folders open instantly (headers only, erasable, with immediate open/delete on bound cached rows).
 - **Look and language:** light, dark, system, Brisa, Aire and Cristal themes; English and Español (Latinoamérica); keyboard presets.
 - **Distribution:** server certificates checked with the OS certificate store; signed updater (official releases check for updates and install only after you confirm); official Windows (`.exe`, not yet Authenticode-signed), Linux (`.deb`, `.AppImage`), and macOS universal (`.dmg`, `.app.tar.gz`, ad-hoc signed) builds by CI.
-- **Print / Save PDF** and `.eml` export.
+- **Print / Save PDF**, `.eml` export, and native `mailto:` link / read-only local `.eml` file handling ([#287](https://github.com/xmasdv/mindy/issues/287), shipped in 1.6.0).
 
 ## Phase 2: Hardening
 
