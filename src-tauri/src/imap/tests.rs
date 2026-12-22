@@ -238,6 +238,7 @@ mod core_tests {
                     MovePolicy::Any,
                 )
                 .await
+                .map(|_| ())
                 .map_err(AppError::from);
                 (result, session)
             })
@@ -314,6 +315,7 @@ mod core_tests {
                     MovePolicy::Any,
                 )
                 .await
+                .map(|_| ())
                 .map_err(AppError::from);
                 (result, session)
             })
@@ -1529,8 +1531,16 @@ mod special_folder_tests {
                 }
             })
             .run_connected(|mut session, caps| async move {
-                let result =
-                    report_spam(&mut session, &caps, &fref(folder, validity), &[4, 5], target, spam).await;
+                let result = report_spam(
+                    &mut session,
+                    &caps,
+                    &fref(folder, validity),
+                    &[4, 5],
+                    target,
+                    spam,
+                )
+                .await
+                .map(|_| ());
                 (result, session)
             })
             .await

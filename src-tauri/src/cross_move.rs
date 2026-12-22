@@ -54,6 +54,9 @@ pub struct MoveResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub reason: Option<Cause>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub undo: Option<u32>,
 }
 
 /// A message read from the source, ready to be appended.
@@ -145,11 +148,12 @@ pub async fn read_source<S: Stream>(
 }
 
 /// APPENDs the copy to the target folder, preserving flags and date.
+/// Returns `Some((uid_validity, uid))` when the server answered with `APPENDUID`.
 pub async fn store_copy<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
     message: &SourceMessage,
-) -> AppResult<()> {
+) -> AppResult<Option<(u32, u32)>> {
     append_message(
         session,
         folder,
@@ -159,7 +163,6 @@ pub async fn store_copy<S: Stream>(
         "The destination server refused the message",
     )
     .await
-    .map(|_| ())
 }
 
 /// Removes the source copy by UID through `imap::remove_exact` (UIDPLUS and an
@@ -195,6 +198,7 @@ pub fn failed(uid: u32, error: &AppError) -> MoveResult {
         uid,
         status: MoveStatus::Failed,
         reason: Some(reason),
+        undo: None,
     }
 }
 
@@ -204,6 +208,7 @@ pub fn failed_read(uid: u32, error: &AppError) -> MoveResult {
         uid,
         status: MoveStatus::Failed,
         reason: Some(Cause::of(error)),
+        undo: None,
     }
 }
 
@@ -220,6 +225,7 @@ pub fn after_removal(uid: u32, removal: AppResult<Removal>) -> MoveResult {
         uid,
         status,
         reason,
+        undo: None,
     }
 }
 
@@ -354,7 +360,7 @@ mod tests {
             Err(e) => failed_read(7, &e),
             Ok(message) => match store_copy(&mut d, "Archive", &message).await {
                 Err(e) => failed(7, &e),
-                Ok(()) => after_removal(
+                Ok(_) => after_removal(
                     7,
                     remove_source(&mut s, &caps, &fref("INBOX", message.uid_validity), 7).await,
                 ),
@@ -371,7 +377,8 @@ mod tests {
             MoveResult {
                 uid: 7,
                 status: MoveStatus::Moved,
-                reason: None
+                reason: None,
+                undo: None,
             }
         );
         assert_eq!(
@@ -426,6 +433,7 @@ mod tests {
                 uid: 7,
                 status: MoveStatus::CopiedOnly,
                 reason: Some(Cause::new(ErrorKind::Refused, "needs_uidplus")),
+                undo: None,
             }
         );
         assert!(
@@ -511,6 +519,7 @@ mod tests {
             uid: 3,
             status: MoveStatus::Failed,
             reason: Some(not_attempted(&AppError::closed())),
+            undo: None,
         };
         assert_eq!(
             serde_json::to_value(&r).unwrap(),
@@ -524,6 +533,7 @@ mod tests {
             uid: 3,
             status: MoveStatus::Moved,
             reason: None,
+            undo: None,
         };
         assert!(
             serde_json::to_value(&moved)

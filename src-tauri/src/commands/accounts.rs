@@ -19,6 +19,7 @@ use crate::rules::RuleStore;
 use crate::shell::NotificationTargets;
 use crate::signatures::SignatureStore;
 use crate::state::AppState;
+use crate::undo_move::UndoHistory;
 use crate::watch::Watchers;
 
 #[tauri::command]
@@ -401,11 +402,13 @@ pub async fn remove_account(
     watchers: State<'_, Watchers>,
     targets: State<'_, NotificationTargets>,
     cache: State<'_, CacheStore>,
+    undo_history: State<'_, UndoHistory>,
     account_id: String,
 ) -> AppResult<()> {
     state.remove_account(&account_id).await?;
     watchers.stop(&account_id);
     targets.forget_account(&account_id);
+    undo_history.clear_account(&account_id);
     // Every per-account store is called once, in this order. A failure is logged
     // and the rest still run: the account is already gone, and a stale entry is harmless.
     let stores: [&dyn ForgetAccount; 3] = [&*rules, &*signatures, &*identities];

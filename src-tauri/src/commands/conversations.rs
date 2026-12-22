@@ -17,6 +17,7 @@ use crate::imap;
 use crate::message_ref::{FolderRef, MessageRef, single_folder};
 use crate::model::{AuthMethod, MessageFlag, SpecialRole};
 use crate::state::AppState;
+use crate::undo_move::{self, UndoHistory, UndoKind};
 
 /// The single folder generation shared by `messages`, or a refusal when empty
 /// or spanning multiple folders.
@@ -241,6 +242,7 @@ pub async fn conversation_members(
 pub async fn conversation_action(
     state: State<'_, AppState>,
     cache: State<'_, CacheStore>,
+    undo_history: State<'_, UndoHistory>,
     messages: Vec<MessageRef>,
     action: ConversationAction,
     target: Option<String>,
@@ -248,6 +250,7 @@ pub async fn conversation_action(
 ) -> AppResult<ConversationActionResult> {
     let (folder, uids) = one_folder(&messages)?;
     let applied = u32::try_from(uids.len()).unwrap_or(u32::MAX);
+    let mut undo = None;
 
     match action {
         ConversationAction::MarkRead
@@ -280,13 +283,17 @@ pub async fn conversation_action(
                 .ok_or_else(|| AppError::Invalid("Choose a destination folder".into()))?
                 .to_owned();
             if dest == folder.folder {
-                return Ok(ConversationActionResult { applied: 0, folder });
+                return Ok(ConversationActionResult {
+                    applied: 0,
+                    folder,
+                    undo: None,
+                });
             }
             imap::ensure_source_not_contested(
                 &state.account(&folder.account_id).await?.special_folders,
                 &folder.folder,
             )?;
-            state
+            let copy_uid = state
                 .with_session_once(&folder.account_id, |s, caps| {
                     let (folder, uids, dest) = (folder.clone(), uids.clone(), dest.clone());
                     Box::pin(async move {
@@ -297,6 +304,8 @@ pub async fn conversation_action(
                 })
                 .await?;
             note_index(&folder.account_id, cache.forget_messages(&folder, &uids));
+            undo = undo_move::same_account_moves(&folder, &dest, &uids, copy_uid)
+                .and_then(|moves| undo_history.push(UndoKind::Move, moves));
         }
         ConversationAction::Archive => {
             let mapping = state.account(&folder.account_id).await?.special_folders;
@@ -308,9 +317,9 @@ pub async fn conversation_action(
                         let folders = imap::list_folders_mapped(s, caps, &mapping).await?;
                         let archive = imap::require_role(&folders, SpecialRole::Archive)?;
                         if archive.path == folder.folder {
-                            return Ok(false);
+                            return Ok(None);
                         }
-                        imap::move_messages(
+                        let copy_uid = imap::move_messages(
                             s,
                             caps,
                             &folder,
@@ -320,34 +329,47 @@ pub async fn conversation_action(
                         )
                         .await
                         .map_err(AppError::from)?;
-                        Ok(true)
+                        Ok(Some((archive.path, copy_uid)))
                     })
                 })
                 .await?;
-            if !moved {
-                return Ok(ConversationActionResult { applied: 0, folder });
-            }
+            let Some((archive_path, copy_uid)) = moved else {
+                return Ok(ConversationActionResult {
+                    applied: 0,
+                    folder,
+                    undo: None,
+                });
+            };
             note_index(&folder.account_id, cache.forget_messages(&folder, &uids));
+            undo = undo_move::same_account_moves(&folder, &archive_path, &uids, copy_uid)
+                .and_then(|moves| undo_history.push(UndoKind::Archive, moves));
         }
         ConversationAction::Delete => {
             let mapping = state.account(&folder.account_id).await?.special_folders;
             let permanent = allow_permanent.unwrap_or(false);
-            state
+            let effect = state
                 .with_session_once(&folder.account_id, |s, caps| {
                     let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
                     Box::pin(async move {
-                        imap::delete_messages(s, caps, &folder, &uids, &mapping, permanent)
-                            .await
-                            .map(|_| ())
+                        imap::delete_messages(s, caps, &folder, &uids, &mapping, permanent).await
                     })
                 })
                 .await?;
             note_index(&folder.account_id, cache.forget_messages(&folder, &uids));
+            if effect.outcome == imap::DeleteOutcome::Trashed {
+                undo = effect
+                    .target
+                    .as_deref()
+                    .and_then(|dest| {
+                        undo_move::same_account_moves(&folder, dest, &uids, effect.copy_uid)
+                    })
+                    .and_then(|moves| undo_history.push(UndoKind::Trash, moves));
+            }
         }
         ConversationAction::Junk => {
             let mapping = state.account(&folder.account_id).await?.special_folders;
             imap::ensure_source_not_contested(&mapping, &folder.folder)?;
-            state
+            let (junk, copy_uid) = state
                 .with_session_once(&folder.account_id, |s, caps| {
                     let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
                     Box::pin(async move {
@@ -359,15 +381,23 @@ pub async fn conversation_action(
                                 "The messages are already in that folder",
                             ));
                         }
-                        imap::report_spam(s, caps, &folder, &uids, &junk, true).await
+                        let copy_uid =
+                            imap::report_spam(s, caps, &folder, &uids, &junk, true).await?;
+                        Ok((junk, copy_uid))
                     })
                 })
                 .await?;
             note_index(&folder.account_id, cache.forget_messages(&folder, &uids));
+            undo = undo_move::same_account_moves(&folder, &junk, &uids, copy_uid)
+                .and_then(|moves| undo_history.push(UndoKind::Junk, moves));
         }
     }
 
-    Ok(ConversationActionResult { applied, folder })
+    Ok(ConversationActionResult {
+        applied,
+        folder,
+        undo,
+    })
 }
 
 #[cfg(test)]
