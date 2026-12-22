@@ -202,6 +202,7 @@ describe("MessageWindow reply and forward routing", () => {
       trackersBlocked: 0,
       seen: true,
       flagged: false,
+      senderState: { kind: "unknown" },
       attachments: [],
     });
     const openCompose = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");

@@ -2336,6 +2336,51 @@ mod sender_verdict_tests {
     }
 
     #[test]
+    fn junk_message_yields_no_badge() {
+        use crate::trusted::SenderState;
+        let junk = Verdict::new(&judge(Some(AUTHSERV)), true);
+        let pass = headers(
+            "Ana <ana@example.com>",
+            &["mx.mailhost.test; dmarc=pass header.from=example.com"],
+        );
+        let fail = headers(
+            "Ana <ana@example.com>",
+            &["mx.mailhost.test; dmarc=fail header.from=example.com"],
+        );
+        let spoof = headers(
+            "\"bank@bank.com\" <evil@x.com>",
+            &["mx.mailhost.test; dmarc=pass header.from=x.com"],
+        );
+        assert_eq!(
+            junk.check(&pass, Some("ana@example.com")).state(),
+            SenderState::Unknown
+        );
+        assert_eq!(
+            junk.check(&fail, Some("ana@example.com")).state(),
+            SenderState::Unknown
+        );
+        assert_eq!(
+            junk.check(&spoof, Some("evil@x.com")).state(),
+            SenderState::Unknown
+        );
+
+        let inbox = Verdict::new(&judge(Some(AUTHSERV)), false);
+        assert_eq!(
+            inbox.check(&pass, Some("ana@example.com")).state(),
+            SenderState::Verified {
+                domain: "example.com".into()
+            }
+        );
+        assert_eq!(
+            inbox.check(&spoof, Some("evil@x.com")).state(),
+            SenderState::Spoofed {
+                shown: "bank@bank.com".into(),
+                actual: "evil@x.com".into(),
+            }
+        );
+    }
+
+    #[test]
     fn a_listing_never_learns_an_authserv_id_so_an_unknown_id_verifies_nobody() {
         let page: Vec<Vec<u8>> = ["a.com", "b.com", "c.com", "a.com", "b.com", "d.com"]
             .iter()

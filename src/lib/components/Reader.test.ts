@@ -215,6 +215,70 @@ describe("Reader header while the body loads (S5)", () => {
   });
 });
 
+describe("Reader sender authenticity badge", () => {
+  it("renders verified, unverified, via, and spoofed states and hides everything in Junk", async () => {
+    mail.accounts.items = [account];
+    mail.accounts.folders = {
+      a: [
+        { path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true },
+        { path: "Junk", name: "Junk", delimiter: "/", role: "junk", selectable: true },
+      ],
+    };
+    open(30, "<p>Body</p>");
+    mail.reader.detail = {
+      ...detailFor(30, "<p>Body</p>"),
+      senderState: { kind: "verified", domain: "example.org" },
+    };
+
+    const { container, unmount } = render(Reader);
+    expect(container.querySelector(".sender-verified")?.getAttribute("title")).toBe(
+      "Verified: example.org signed this message",
+    );
+
+    mail.reader.detail = {
+      ...detailFor(30, "<p>Body</p>"),
+      senderState: { kind: "unverified", fromDomain: "example.org" },
+    };
+    await tick();
+    expect(container.querySelector(".sender-warning")?.textContent).toContain(
+      "Mindy could not confirm this message comes from example.org",
+    );
+
+    mail.reader.detail = {
+      ...detailFor(30, "<p>Body</p>"),
+      senderState: { kind: "via", fromDomain: "example.org", viaDomain: "sendgrid.net" },
+    };
+    await tick();
+    expect(container.querySelector(".sender-via")?.textContent?.trim()).toBe("via sendgrid.net");
+
+    mail.reader.detail = {
+      ...detailFor(30, "<p>Body</p>"),
+      senderState: { kind: "spoofed", shown: "bank@bank.com", actual: "evil@x.com" },
+    };
+    await tick();
+    expect(container.querySelector(".sender-spoofed")?.textContent).toContain(
+      "The name shows bank@bank.com, but the sender is evil@x.com",
+    );
+
+    // Moving the open message into Junk suppresses the badge even if detail holds a state.
+    mail.list.current = { accountId: "a", folder: "Junk" };
+    const junkRow = live("a", "Junk", 31, 1, { seen: true, subject: "Junk mail" });
+    mail.list.messages = [junkRow];
+    mail.reader.openKey = rowKey(junkRow);
+    mail.reader.openRef = refOfRow(junkRow);
+    mail.reader.detail = {
+      ...detailFor(31, "<p>Junk</p>"),
+      folder: "Junk",
+      senderState: { kind: "spoofed", shown: "bank@bank.com", actual: "evil@x.com" },
+    };
+    await tick();
+    expect(container.querySelector(".sender-spoofed")).toBeNull();
+    expect(container.querySelector(".sender-warning")).toBeNull();
+    expect(container.querySelector(".sender-verified")).toBeNull();
+    unmount();
+  });
+});
+
 describe("Reader tracker notice (#222)", () => {
   function openWith(overrides: Partial<MessageDetail>, folder = "INBOX", role: "inbox" | "junk" = "inbox") {
     mail.accounts.items = [account];
