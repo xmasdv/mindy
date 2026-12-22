@@ -877,11 +877,11 @@ pub async fn execute<S: Stream>(
         progress.begin();
         let result =
             imap::move_messages(session, caps, inbox, &uids, &folder, imap::MovePolicy::Any).await;
-        if matches!(result, Ok(()) | Err(imap::MoveError::MarkedDeleted(_))) {
+        if matches!(result, Ok(_) | Err(imap::MoveError::MarkedDeleted(_))) {
             progress.record_gone(&uids);
         }
         match result {
-            Ok(()) => done.moved.extend(uids),
+            Ok(_) => done.moved.extend(uids),
             Err(imap::MoveError::MarkedDeleted(e)) => {
                 done.problems.push(
                     Problem::new(ProblemKind::MarkedDeleted)

@@ -27,6 +27,7 @@ import type {
   SendResult,
   ServerRow,
   SpecialFolders,
+  UndoOutcome,
   UnifiedPage,
 } from "./types";
 import type { Contact, ContactSettings, DuplicateAction, Group, ImportPreview, ImportSummary, PhotoInput, PreviewRow, ProblemCode, RowDecision, RowProblem, RowStatus } from "./ipc-types.generated";
@@ -44,6 +45,33 @@ interface MockMessage extends ServerRow {
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const trusted: string[] = [];
+
+interface MockUndoGroup {
+  id: number;
+  sourceAccountId: string;
+  sourceFolder: string;
+  destAccountId: string;
+  destFolder: string;
+  destUids: number[];
+}
+
+const MOCK_UNDO_CAP = 10;
+let nextUndoGroupId = 1;
+const mockUndoGroups: MockUndoGroup[] = [];
+
+function recordMockUndo(
+  sourceAccountId: string,
+  sourceFolder: string,
+  destAccountId: string,
+  destFolder: string,
+  destUids: number[],
+): number | null {
+  if (!destUids.length) return null;
+  const id = nextUndoGroupId++;
+  mockUndoGroups.push({ id, sourceAccountId, sourceFolder, destAccountId, destFolder, destUids });
+  while (mockUndoGroups.length > MOCK_UNDO_CAP) mockUndoGroups.shift();
+  return id;
+}
 
 const accounts: Account[] = [
   {
@@ -674,10 +702,16 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return [...accounts];
     }
     case "remove_account": {
-      const i = accounts.findIndex((a) => a.id === args.accountId);
+      const accountId = str(args, "accountId");
+      const i = accounts.findIndex((a) => a.id === accountId);
       if (i >= 0) accounts.splice(i, 1);
-      identities.delete(str(args, "accountId"));
-      rules.delete(str(args, "accountId"));
+      identities.delete(accountId);
+      rules.delete(accountId);
+      for (let j = mockUndoGroups.length - 1; j >= 0; j--) {
+        if (mockUndoGroups[j].sourceAccountId === accountId || mockUndoGroups[j].destAccountId === accountId) {
+          mockUndoGroups.splice(j, 1);
+        }
+      }
       return null;
     }
     case "list_folders":
@@ -822,11 +856,18 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         }
         const moved = list.filter((m) => uids.has(m.uid));
         store.set(`${accountId}|${folder}`, list.filter((m) => !uids.has(m.uid)));
+        let undo: number | undefined;
         if (target && (target !== folder || action === "move")) {
-          folderMessages(accountId, target).push(
-            ...moved.map((m) => ({ ...m, seen: action === "junk" ? true : m.seen, uid: nextUid++ })),
-          );
+          const copies = moved.map((m) => ({ ...m, seen: action === "junk" ? true : m.seen, uid: nextUid++ }));
+          folderMessages(accountId, target).push(...copies);
+          const id = recordMockUndo(accountId, folder, accountId, target, copies.map((m) => m.uid));
+          if (id !== null) undo = id;
         }
+        return {
+          applied: refs.length,
+          folder: { accountId, folder, uidValidity },
+          ...(undo !== undefined ? { undo } : {}),
+        };
       }
       return {
         applied: refs.length,
@@ -1119,8 +1160,10 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const uids = refs.map((r) => r.uid);
       const moved = list.filter((m) => uids.includes(m.uid));
       store.set(`${sourceAccount}|${sourceFolder}`, list.filter((m) => !uids.includes(m.uid)));
-      folderMessages(targetAccount, targetFolder).push(...moved.map((m) => ({ ...m, accountId: targetAccount, folder: targetFolder, uid: nextUid++ })));
-      return uids.map((uid) => ({ uid, status: "moved" }));
+      const copies = moved.map((m) => ({ ...m, accountId: targetAccount, folder: targetFolder, uid: nextUid++ }));
+      folderMessages(targetAccount, targetFolder).push(...copies);
+      const undo = recordMockUndo(sourceAccount, sourceFolder, targetAccount, targetFolder, copies.map((m) => m.uid));
+      return uids.map((uid) => ({ uid, status: "moved", ...(undo !== null ? { undo } : {}) }));
     }
     case "move_messages":
     case "delete_messages": {
@@ -1140,12 +1183,20 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         `${accountId}|${folder}`,
         list.filter((m) => !uids.includes(m.uid)),
       );
+      let undo: number | null = null;
       if (folder !== target || command === "move_messages") {
         if (folder !== trashPath || command === "move_messages") {
-          folderMessages(accountId, target).push(...moved.map((m) => ({ ...m, uid: nextUid++ })));
+          const copies = moved.map((m) => ({ ...m, uid: nextUid++ }));
+          folderMessages(accountId, target).push(...copies);
+          if (folder !== target) {
+            undo = recordMockUndo(accountId, folder, accountId, target, copies.map((m) => m.uid));
+          }
         }
       }
-      return outcome;
+      if (command === "delete_messages") {
+        return outcome === "trashed" && undo !== null ? { outcome, undo } : { outcome };
+      }
+      return undo;
     }
     case "report_spam": {
       const refs = refsOf(args);
@@ -1159,8 +1210,29 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const uids = refs.map((r) => r.uid);
       const moved = list.filter((m) => uids.includes(m.uid));
       store.set(`${accountId}|${folder}`, list.filter((m) => !uids.includes(m.uid)));
-      folderMessages(accountId, target).push(...moved.map((m) => ({ ...m, seen: spam ? true : m.seen, uid: nextUid++ })));
-      return null;
+      const copies = moved.map((m) => ({ ...m, seen: spam ? true : m.seen, uid: nextUid++ }));
+      folderMessages(accountId, target).push(...copies);
+      return recordMockUndo(accountId, folder, accountId, target, copies.map((m) => m.uid));
+    }
+    case "undo_move": {
+      const groupId = Number(args.groupId);
+      const idx = mockUndoGroups.findIndex((g) => g.id === groupId);
+      if (idx < 0) return { restored: 0, skipped: 0 } satisfies UndoOutcome;
+      const [group] = mockUndoGroups.splice(idx, 1);
+      const destList = folderMessages(group.destAccountId, group.destFolder);
+      const wanted = new Set(group.destUids);
+      const present = destList.filter((m) => wanted.has(m.uid));
+      store.set(
+        `${group.destAccountId}|${group.destFolder}`,
+        destList.filter((m) => !wanted.has(m.uid)),
+      );
+      folderMessages(group.sourceAccountId, group.sourceFolder).push(
+        ...present.map((m) => ({ ...m, uid: nextUid++ })),
+      );
+      return {
+        restored: present.length,
+        skipped: group.destUids.length - present.length,
+      } satisfies UndoOutcome;
     }
     case "send_message": {
       const message = args.message as OutgoingMessage;

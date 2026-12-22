@@ -29,7 +29,21 @@ export function permanentDeleteText(count: number, moved = 0): { title: { en: st
 /** The backend's answer wins; older answers (none) fall back to where the messages were. */
 export function resolveOutcome(result: unknown, wasInTrash: boolean): DeleteOutcome {
   if (result === "trashed" || result === "deleted") return result;
+  if (result && typeof result === "object" && "outcome" in result) {
+    const outcome = (result as { outcome?: unknown }).outcome;
+    if (outcome === "trashed" || outcome === "deleted") return outcome;
+  }
   return wasInTrash ? "deleted" : "trashed";
+}
+
+/** Extracts an optional backend undo group id from a move, spam, delete or conversation result. */
+export function resolveUndo(result: unknown): number | null {
+  if (typeof result === "number" && Number.isInteger(result) && result > 0) return result;
+  if (result && typeof result === "object" && "undo" in result) {
+    const undo = (result as { undo?: unknown }).undo;
+    if (typeof undo === "number" && Number.isInteger(undo) && undo > 0) return undo;
+  }
+  return null;
 }
 
 export function deleteToastMessage(outcome: DeleteOutcome, count: number): string {

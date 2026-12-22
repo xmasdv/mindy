@@ -345,6 +345,22 @@ export const es = {
   "delete.summary.withFailed": "{base}; {failed} no se pudieron eliminar",
   "delete.summary.mixed": "{trashed} mensajes movidos a la papelera; {permanent} eliminados permanentemente",
 
+  // Undo move, archive, junk and delete
+  "undoMove.restored": {
+    one: "Mensaje restaurado",
+    other: "{count} mensajes restaurados",
+  },
+  "undoMove.partial": {
+    one: "1 mensaje restaurado; {skipped} ya se habían movido",
+    other: "{count} mensajes restaurados; {skipped} ya se habían movido",
+  },
+  "undoMove.alreadyMoved": {
+    one: "Ese mensaje ya se movió o eliminó",
+    other: "Esos mensajes ya se movieron o eliminaron",
+  },
+  "undoMove.refusedFolderChanged": "La carpeta cambió; no se puede deshacer el movimiento de forma segura.",
+  "undoMove.failed": "No se pudo deshacer: {reason}",
+
   // Drag & cross-account move
   "drag.badge": {
     one: "Mover {count} correo",
@@ -1053,6 +1069,7 @@ export const es = {
   "shortcuts.label.toggleRead": "Marcar como leído / no leído",
   "shortcuts.label.toggleSelect": "Seleccionar / quitar selección del mensaje",
   "shortcuts.label.toggleStar": "Destacar / quitar destacado",
+  "shortcuts.label.undoMove": "Deshacer el último movimiento o eliminación",
   "shortcuts.label.refresh": "Recibir mensajes",
   "shortcuts.label.next": "Mensaje siguiente",
   "shortcuts.label.previous": "Mensaje anterior",

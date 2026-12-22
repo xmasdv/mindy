@@ -348,6 +348,22 @@ export const en = {
   "delete.summary.withFailed": "{base}; {failed} could not be deleted",
   "delete.summary.mixed": "{trashed} messages moved to Trash; {permanent} deleted permanently",
 
+  // Undo move, archive, junk and delete
+  "undoMove.restored": {
+    one: "Message put back",
+    other: "{count} messages put back",
+  },
+  "undoMove.partial": {
+    one: "1 message put back; {skipped} already moved",
+    other: "{count} messages put back; {skipped} already moved",
+  },
+  "undoMove.alreadyMoved": {
+    one: "That message was already moved or deleted",
+    other: "Those messages were already moved or deleted",
+  },
+  "undoMove.refusedFolderChanged": "The folder changed; the move cannot be undone safely.",
+  "undoMove.failed": "Could not undo: {reason}",
+
   // Drag & cross-account move
   "drag.badge": {
     one: "Move {count} email",
@@ -1056,6 +1072,7 @@ export const en = {
   "shortcuts.label.toggleRead": "Mark as read / unread",
   "shortcuts.label.toggleSelect": "Select / unselect message",
   "shortcuts.label.toggleStar": "Star / unstar",
+  "shortcuts.label.undoMove": "Undo last move or delete",
   "shortcuts.label.refresh": "Get messages",
   "shortcuts.label.next": "Next message",
   "shortcuts.label.previous": "Previous message",

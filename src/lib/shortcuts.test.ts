@@ -226,4 +226,13 @@ describe("shortcut presets", () => {
     expect(blocksWebViewDefault(key("c", ctrl))).toBe(false);
     expect(blocksWebViewDefault(key("r", { ...ctrl, altKey: true }))).toBe(false);
   });
+
+  it("maps Ctrl+Z and Cmd+Z to undoMove in every preset and never steals editor undo while typing or in dialogs", () => {
+    for (const preset of PRESETS) {
+      expect(matchShortcut(key("z", ctrl), idle, preset)).toEqual({ id: "undoMove", preventDefault: true, run: true });
+      expect(matchShortcut(key("z", { metaKey: true }), idle, preset)).toEqual({ id: "undoMove", preventDefault: true, run: true });
+      expect(matchShortcut(key("z", ctrl), typing, preset)).toEqual({ id: "undoMove", preventDefault: false, run: false });
+      expect(matchShortcut(key("z", ctrl), modal, preset)).toEqual({ id: "undoMove", preventDefault: false, run: false });
+    }
+  });
 });
