@@ -214,3 +214,67 @@ describe("Reader header while the body loads (S5)", () => {
     unmount();
   });
 });
+
+describe("Reader tracker notice (#222)", () => {
+  function openWith(overrides: Partial<MessageDetail>, folder = "INBOX", role: "inbox" | "junk" = "inbox") {
+    mail.accounts.items = [account];
+    mail.accounts.folders = {
+      a: [{ path: folder, name: folder, delimiter: "/", role, selectable: true }],
+    };
+    mail.list.current = { accountId: "a", folder };
+    const row = live("a", folder, 40, 1, { seen: true, subject: "Weekly digest" });
+    mail.list.messages = [row];
+    mail.reader.openKey = rowKey(row);
+    mail.reader.openRef = refOfRow(row);
+    mail.reader.detail = { ...detailFor(40, "<p>Body</p>"), folder, ...overrides };
+  }
+
+  it("renders no tracker note when trackersBlocked is 0", () => {
+    openWith({ remoteImages: "blocked", trackersBlocked: 0 });
+    const { container, unmount } = render(Reader);
+    expect(container.querySelector(".tracker-note")).toBeNull();
+    expect(screen.queryByText(/tracker/i)).toBeNull();
+    unmount();
+  });
+
+  it("shows the singular and plural blocked tracker notes with role=status and no button", async () => {
+    openWith({ remoteImages: "blocked", trackersBlocked: 1 });
+    const { container, unmount } = render(Reader);
+    const note = container.querySelector(".tracker-note");
+    expect(note).not.toBeNull();
+    expect(note?.getAttribute("role")).toBe("status");
+    expect(note?.textContent?.trim()).toBe("Mindy blocked 1 tracker in this message.");
+    expect(note?.querySelector("button")).toBeNull();
+
+    mail.reader.detail = { ...mail.reader.detail!, trackersBlocked: 2 };
+    await tick();
+    expect(container.querySelector(".tracker-note")?.textContent?.trim()).toBe(
+      "Mindy blocked 2 trackers in this message.",
+    );
+    unmount();
+  });
+
+  it("shows the still-blocked text when remote images are shown, including tracker-only messages", async () => {
+    openWith({ remoteImages: "shown", trackersBlocked: 1 });
+    const { container, unmount } = render(Reader);
+    expect(container.querySelector(".tracker-note")?.textContent?.trim()).toBe(
+      "Showing images. 1 tracker stays blocked.",
+    );
+
+    mail.reader.detail = { ...mail.reader.detail!, trackersBlocked: 3 };
+    await tick();
+    expect(container.querySelector(".tracker-note")?.textContent?.trim()).toBe(
+      "Showing images. 3 trackers stay blocked.",
+    );
+    unmount();
+  });
+
+  it("never claims images are shown in the Junk folder", () => {
+    openWith({ remoteImages: "shown", trackersBlocked: 2 }, "Junk", "junk");
+    const { container, unmount } = render(Reader);
+    expect(container.querySelector(".tracker-note")?.textContent?.trim()).toBe(
+      "Mindy blocked 2 trackers in this message.",
+    );
+    unmount();
+  });
+});

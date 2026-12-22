@@ -305,6 +305,14 @@ export const es = {
   "reader.imagesBlocked": "Las imágenes remotas están bloqueadas para proteger tu privacidad.",
   "reader.alwaysShowFrom": "Mostrar siempre las imágenes de {email}",
   "reader.imagesJunkBlocked": "Las imágenes remotas nunca se cargan en la carpeta de correo no deseado.",
+  "reader.trackers.blocked": {
+    one: "Mindy bloqueó {count} rastreador en este mensaje.",
+    other: "Mindy bloqueó {count} rastreadores en este mensaje.",
+  },
+  "reader.trackers.stillBlocked": {
+    one: "Mostrando imágenes. {count} rastreador sigue bloqueado.",
+    other: "Mostrando imágenes. {count} rastreadores siguen bloqueados.",
+  },
   "reader.bodyTitle": "Contenido del mensaje: {subject}",
   "reader.linkUnsupported": "Este tipo de enlace no se puede abrir.",
   "reader.linkOpenFailed": "No se pudo abrir el enlace.",
