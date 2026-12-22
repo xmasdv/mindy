@@ -34,9 +34,15 @@ The password is saved in the system credential store (Windows Credential Manager
 
 Available in builds that include a Google OAuth client (see the [README](../README.md#enabling-google-sign-in-in-your-own-build)); otherwise the **Gmail** tile opens the Gmail app-password form directly. Select **Gmail** → **Continue with Google** (or **I prefer to use an app password**). The **Why?** disclosure explains the temporary “Google hasn't verified this app” notice while Google's review is in progress, why Mindy requests full mail access, and Mindy's server-free privacy model, with links to the privacy policy, GitHub repository, and **Copy question for my AI**. Mindy opens your default browser and shows a waiting screen with **Cancel** until you finish or cancel.
 
-### Add an Outlook.com, Hotmail or Live account with Microsoft sign-in
+### Add a Microsoft account (Outlook.com or Microsoft 365 work/school)
 
-Available in builds configured with a Microsoft OAuth client ID (`MINDY_MICROSOFT_CLIENT_ID`). Choose **Outlook / Hotmail** in **Add account** and select **Continue with Microsoft**; Mindy opens your default browser for OAuth 2.0 + PKCE sign-in, stores the refresh token in the system credential store, and connects over IMAP/SMTP with XOAUTH2.
+Available in builds configured with a Microsoft OAuth client ID (`MINDY_MICROSOFT_CLIENT_ID`). Choose **Outlook / Hotmail** in **Add account**, select **Personal** (for Outlook.com, Hotmail, or Live) or **Work or school** (for Microsoft 365 organizational accounts), and choose **Continue with Microsoft**. Mindy opens your default browser for OAuth 2.0 + PKCE sign-in, stores the refresh token in the system credential store, and configures IMAP (`outlook.office365.com:993`, TLS) and SMTP (`smtp-mail.outlook.com:587` for personal, `smtp.office365.com:587` for work/school, STARTTLS) with XOAUTH2 automatically. Shared mailboxes and delegation are not supported.
+
+**Notes for Microsoft 365 IT administrators:** Mindy requests only delegated `IMAP.AccessAsUser.All`, `SMTP.Send`, `offline_access`, `openid`, `profile`, and `email` permissions. If a work or school account cannot connect:
+
+- **Admin consent required:** grant user or tenant admin consent for Mindy in Microsoft Entra ID (**Enterprise applications**).
+- **IMAP or SMTP AUTH disabled:** enable IMAP and Authenticated SMTP for the mailbox in Exchange Admin Center (`Set-CASMailbox -Identity <user> -ImapEnabled $true -SmtpClientAuthenticationDisabled $false`; Mindy uses OAuth 2.0 XOAUTH2, not Basic password auth, and Exchange Online still requires Authenticated SMTP to be enabled per mailbox or tenant).
+- **Conditional Access:** allow sign-in for Mindy / OAuth IMAP from the user's device policy.
 
 ### Manage accounts (Settings → Accounts)
 
@@ -90,6 +96,8 @@ Remote images are blocked by default so that opening a message contacts no third
 - **Always show from <sender>**: add the sender's address to your trusted senders.
 
 Manage trusted senders in **Settings → Privacy and security**: the list shows every trusted address with a **Remove** button. If the list cannot be read, images stay blocked. Even then, Mindy only loads plain `http(s)` images; CSS backgrounds, frames, fonts and other remote content stay blocked. Printing never loads remote content.
+
+**Trackers:** when a message contains remote tracking pixels (1×1 images, images hidden with inline CSS, or images from Mindy's small bundled list of dedicated tracking hosts), the reader shows a discreet note stating how many trackers were blocked. If you click **Show images** (or the sender is trusted), normal images load while detected trackers remain blocked, and the note updates to say so. Detection is completely offline, reports only the count, and is not saved anywhere.
 
 **Junk folder:** messages in the Junk folder (the account's resolved Junk, whether detected or chosen in Special folders) never load remote images, even from a trusted sender or after **Show images**. The reader shows a short note instead of the buttons, and the rule is enforced when the message is read, not only in the interface. Use **Not spam** to move a message back to the Inbox, where the normal rules apply.
 
@@ -396,6 +404,7 @@ The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy 
 | Windows warns "Windows protected your PC" | Expected: the installer is not yet Authenticode-signed. Use **More info → Run anyway** only for files from this repository's Releases. |
 | "Sign in with Google" is missing | Your build has no Google OAuth client. Use IMAP with an app password instead. |
 | Google sign-in shows an unverified-app warning or stops working | Official Google sign-in is in production while under Google verification, so it shows Google's "hasn't verified this app" notice (**Advanced → Go to Mindy (unsafe)**) and has a 100-account cap until approved. If an OAuth token expires or is revoked, use **Sign in again**. |
+| Microsoft 365 work/school sign-in reports admin consent, Conditional Access, or disabled IMAP/SMTP AUTH | Ask your IT administrator to approve Mindy in Entra ID, allow the device under Conditional Access, or enable IMAP and Authenticated SMTP for your mailbox (see [Add a Microsoft account](#add-a-microsoft-account-outlookcom-or-microsoft-365-workschool)). |
 | Login fails for Gmail/iCloud/Yahoo/Fastmail | Use an app password, and make sure IMAP is enabled for the account. |
 | Images missing in a newsletter | They are blocked by default. Choose **Show images** or trust the sender. |
 | A folder cannot be renamed or deleted | It is INBOX, a server special folder, or contains one. |

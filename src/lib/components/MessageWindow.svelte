@@ -25,6 +25,7 @@
   import SenderAvatar from "./SenderAvatar.svelte";
   import SenderBadge from "./SenderBadge.svelte";
   import SpecialFoldersDialog from "./SpecialFoldersDialog.svelte";
+  import TrackerNote from "./TrackerNote.svelte";
 
   interface Props {
     ref: MessageRef;
@@ -516,6 +517,8 @@
               {/if}
             </div>
           {/if}
+
+          <TrackerNote count={detail.trackersBlocked} imagesShown={detail.remoteImages === "shown" && !junkImages} />
 
           <div class={["body", mailUsesLightSheet && "light-sheet"]}>
             {#if detail.html.trim() && !showOriginal && !junkImages}

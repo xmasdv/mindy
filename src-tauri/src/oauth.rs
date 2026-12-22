@@ -13,6 +13,7 @@ use tokio::sync::watch;
 
 use crate::error::{AppError, AppResult, NetCause, sign_in};
 use crate::language::Locale;
+use crate::model::MicrosoftKind;
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -23,6 +24,11 @@ const GMAIL_SCOPE: &str = "https://mail.google.com/";
 const MICROSOFT_AUTH_URL: &str =
     "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
 const MICROSOFT_TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+const MICROSOFT_WORK_AUTH_URL: &str =
+    "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize";
+const MICROSOFT_WORK_TOKEN_URL: &str =
+    "https://login.microsoftonline.com/organizations/oauth2/v2.0/token";
+const PERSONAL_TENANT: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
 const MICROSOFT_SCOPES: &str = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid profile email";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 /// Connecting to Google, and one whole request.
@@ -208,6 +214,20 @@ pub fn authorization_url_with_scopes(
         .unwrap_or_else(|_| AUTH_URL.to_string())
 }
 
+fn microsoft_auth_url(kind: MicrosoftKind) -> &'static str {
+    match kind {
+        MicrosoftKind::Personal => MICROSOFT_AUTH_URL,
+        MicrosoftKind::Work => MICROSOFT_WORK_AUTH_URL,
+    }
+}
+
+fn microsoft_token_url(kind: MicrosoftKind) -> &'static str {
+    match kind {
+        MicrosoftKind::Personal => MICROSOFT_TOKEN_URL,
+        MicrosoftKind::Work => MICROSOFT_WORK_TOKEN_URL,
+    }
+}
+
 /// The Microsoft consent URL for personal accounts (`/consumers`) using the
 /// loopback PKCE flow, asking for the sign-in scopes.
 pub fn microsoft_authorization_url(
@@ -217,7 +237,28 @@ pub fn microsoft_authorization_url(
     state: &str,
     login_hint: Option<&str>,
 ) -> String {
-    microsoft_authorization_url_with_scopes(
+    microsoft_authorization_url_for(
+        MicrosoftKind::Personal,
+        client_id,
+        redirect_uri,
+        challenge,
+        state,
+        login_hint,
+    )
+}
+
+/// The Microsoft consent URL for `kind` (`/consumers` or `/organizations`)
+/// using the loopback PKCE flow, asking for the sign-in scopes.
+pub fn microsoft_authorization_url_for(
+    kind: MicrosoftKind,
+    client_id: &str,
+    redirect_uri: &str,
+    challenge: &str,
+    state: &str,
+    login_hint: Option<&str>,
+) -> String {
+    microsoft_authorization_url_with_scopes_for(
+        kind,
         client_id,
         redirect_uri,
         challenge,
@@ -227,7 +268,8 @@ pub fn microsoft_authorization_url(
     )
 }
 
-/// The Microsoft consent URL with `extra` scopes after the sign-in set.
+/// The Microsoft consent URL for personal accounts with `extra` scopes after
+/// the sign-in set.
 pub fn microsoft_authorization_url_with_scopes(
     client_id: &str,
     redirect_uri: &str,
@@ -236,6 +278,27 @@ pub fn microsoft_authorization_url_with_scopes(
     login_hint: Option<&str>,
     extra: &[&str],
 ) -> String {
+    microsoft_authorization_url_with_scopes_for(
+        MicrosoftKind::Personal,
+        client_id,
+        redirect_uri,
+        challenge,
+        state,
+        login_hint,
+        extra,
+    )
+}
+
+fn microsoft_authorization_url_with_scopes_for(
+    kind: MicrosoftKind,
+    client_id: &str,
+    redirect_uri: &str,
+    challenge: &str,
+    state: &str,
+    login_hint: Option<&str>,
+    extra: &[&str],
+) -> String {
+    let auth_url = microsoft_auth_url(kind);
     let scope = scope_with(MICROSOFT_SCOPES, extra);
     let mut params = vec![
         ("client_id", client_id),
@@ -251,9 +314,9 @@ pub fn microsoft_authorization_url_with_scopes(
     if let Some(hint) = login_hint.filter(|h| !h.trim().is_empty()) {
         params.push(("login_hint", hint));
     }
-    url::Url::parse_with_params(MICROSOFT_AUTH_URL, &params)
+    url::Url::parse_with_params(auth_url, &params)
         .map(String::from)
-        .unwrap_or_else(|_| MICROSOFT_AUTH_URL.to_string())
+        .unwrap_or_else(|_| auth_url.to_string())
 }
 
 /// Extracts the authorization code from the loopback request line
@@ -277,11 +340,13 @@ fn parse_redirect_for(
     let mut code = None;
     let mut state = None;
     let mut error = None;
+    let mut error_description = None;
     for (key, value) in url.query_pairs() {
         match key.as_ref() {
             "code" => code = Some(value.into_owned()),
             "state" => state = Some(value.into_owned()),
             "error" => error = Some(value.into_owned()),
+            "error_description" => error_description = Some(value.into_owned()),
             _ => {}
         }
     }
@@ -291,10 +356,16 @@ fn parse_redirect_for(
         ));
     }
     if let Some(error) = error {
-        if provider == "Google" && error == "access_denied" {
+        if provider == "Microsoft"
+            && let Some(mapped) =
+                classify_microsoft_oauth_error(&error, error_description.as_deref())
+        {
+            return Err(mapped);
+        }
+        if error == "access_denied" {
             return Err(AppError::sign_in(
                 sign_in::ACCESS_DENIED,
-                "Google returned access_denied",
+                format!("{provider} returned access_denied"),
             ));
         }
         return Err(AppError::Auth(format!("{provider} returned {error}")));
@@ -332,11 +403,14 @@ struct IdTokenClaims {
     email: Option<String>,
     preferred_username: Option<String>,
     name: Option<String>,
+    iss: Option<String>,
+    tid: Option<String>,
+    aud: Option<String>,
+    exp: Option<i64>,
 }
 
-/// Extracts the account's email and optional display name from the JWT payload
-/// of an OIDC ID token returned directly by Microsoft's HTTPS token endpoint.
-fn parse_id_token_user(id_token: &str) -> AppResult<UserInfo> {
+/// Decodes the JWT payload of an OIDC ID token and extracts its user info.
+fn decode_id_token_claims(id_token: &str) -> AppResult<(IdTokenClaims, UserInfo)> {
     let mut parts = id_token.split('.');
     let (_header, Some(payload), Some(_sig), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -350,7 +424,7 @@ fn parse_id_token_user(id_token: &str) -> AppResult<UserInfo> {
         .map_err(|_| AppError::Auth("Microsoft sent an unreadable identity token".into()))?;
     let claims: IdTokenClaims = serde_json::from_slice(&bytes)
         .map_err(|_| AppError::Auth("Microsoft sent an unreadable identity token".into()))?;
-    let email = [claims.email, claims.preferred_username]
+    let email = [claims.email.clone(), claims.preferred_username.clone()]
         .into_iter()
         .flatten()
         .map(|e| e.trim().to_string())
@@ -362,9 +436,69 @@ fn parse_id_token_user(id_token: &str) -> AppResult<UserInfo> {
         .ok_or_else(|| AppError::Auth("Microsoft did not return an email address".into()))?;
     let name = claims
         .name
-        .map(|n| n.trim().to_string())
-        .filter(|n| !n.is_empty());
-    Ok(UserInfo { email, name })
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned);
+    Ok((claims, UserInfo { email, name }))
+}
+
+/// Extracts the account's email and optional display name from the JWT payload
+/// of an OIDC ID token returned directly by Microsoft's HTTPS token endpoint.
+#[cfg(test)]
+fn parse_id_token_user(id_token: &str) -> AppResult<UserInfo> {
+    decode_id_token_claims(id_token).map(|(_, info)| info)
+}
+
+/// Validates the OIDC claims (`tid`, `iss`, `aud`, `exp`, and tenant gate for
+/// work accounts) of a Microsoft `id_token` before trusting its user info.
+fn validate_microsoft_id_token(
+    id_token: &str,
+    expected_client_id: &str,
+    kind: MicrosoftKind,
+    now_unix: i64,
+) -> AppResult<UserInfo> {
+    const CLOCK_SKEW_SECS: i64 = 300;
+
+    let (claims, info) = decode_id_token_claims(id_token)?;
+    let tid = claims
+        .tid
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| AppError::Auth("Microsoft identity token is missing tenant id".into()))?;
+    let tenant = uuid::Uuid::parse_str(tid)
+        .map_err(|_| AppError::Auth("Microsoft identity token has an invalid tenant id".into()))?;
+    let canonical_tid = tenant.hyphenated().to_string();
+    let expected_iss = format!("https://login.microsoftonline.com/{canonical_tid}/v2.0");
+    if !claims
+        .iss
+        .as_deref()
+        .is_some_and(|iss| iss.eq_ignore_ascii_case(&expected_iss))
+    {
+        return Err(AppError::Auth(
+            "Microsoft identity token issuer did not match tenant".into(),
+        ));
+    }
+    if claims.aud.as_deref() != Some(expected_client_id) {
+        return Err(AppError::Auth(
+            "Microsoft identity token audience did not match client".into(),
+        ));
+    }
+    let exp = claims
+        .exp
+        .ok_or_else(|| AppError::Auth("Microsoft identity token is missing expiration".into()))?;
+    if exp.saturating_add(CLOCK_SKEW_SECS) <= now_unix {
+        return Err(AppError::Auth(
+            "Microsoft identity token has expired".into(),
+        ));
+    }
+    if kind == MicrosoftKind::Work && canonical_tid == PERSONAL_TENANT {
+        return Err(AppError::Auth(
+            "Personal Microsoft account cannot sign in as a work or school account".into(),
+        ));
+    }
+    Ok(info)
 }
 
 #[derive(Debug, Deserialize)]
@@ -590,11 +724,12 @@ async fn refresh_google_at(
     Ok(AccessToken::from_response(&tokens))
 }
 
-/// Runs the browser sign-in for a personal Microsoft account (Outlook.com,
-/// Hotmail, Live). Mindy never sees the Microsoft password.
+/// Runs the browser sign-in for a Microsoft account (personal Outlook.com /
+/// Hotmail / Live or work/school Microsoft 365). Mindy never sees the password.
 pub async fn sign_in_microsoft(
     client: &MicrosoftClient,
     login_hint: Option<&str>,
+    kind: MicrosoftKind,
     locale: Locale,
     cancel: &mut watch::Receiver<bool>,
     open_browser: impl FnOnce(&str) -> AppResult<()>,
@@ -603,7 +738,8 @@ pub async fn sign_in_microsoft(
     let redirect_uri = format!("http://localhost:{}", listener.local_addr()?.port());
     let pkce = Pkce::generate();
     let state = uuid::Uuid::new_v4().simple().to_string();
-    let url = microsoft_authorization_url(
+    let url = microsoft_authorization_url_for(
+        kind,
         &client.client_id,
         &redirect_uri,
         &pkce.challenge,
@@ -626,8 +762,9 @@ pub async fn sign_in_microsoft(
 
     exchange_microsoft_code(
         &http()?,
-        MICROSOFT_TOKEN_URL,
+        microsoft_token_url(kind),
         client,
+        kind,
         &code,
         &pkce.verifier,
         &redirect_uri,
@@ -639,6 +776,7 @@ async fn exchange_microsoft_code(
     http: &reqwest::Client,
     token_url: &str,
     client: &MicrosoftClient,
+    kind: MicrosoftKind,
     code: &str,
     verifier: &str,
     redirect_uri: &str,
@@ -665,7 +803,12 @@ async fn exchange_microsoft_code(
         .id_token
         .as_deref()
         .ok_or_else(|| AppError::Auth("Microsoft did not return an identity token".into()))?;
-    let info = parse_id_token_user(id_token)?;
+    let info = validate_microsoft_id_token(
+        id_token,
+        &client.client_id,
+        kind,
+        chrono::Utc::now().timestamp(),
+    )?;
 
     Ok(MicrosoftSignIn {
         email: info.email,
@@ -680,8 +823,9 @@ async fn exchange_microsoft_code(
 pub async fn refresh_microsoft(
     client: &MicrosoftClient,
     refresh_token: &str,
+    kind: MicrosoftKind,
 ) -> AppResult<RefreshedToken> {
-    refresh_microsoft_at(&http()?, MICROSOFT_TOKEN_URL, client, refresh_token).await
+    refresh_microsoft_at(&http()?, microsoft_token_url(kind), client, refresh_token).await
 }
 
 async fn refresh_microsoft_at(
@@ -747,16 +891,78 @@ async fn post_token_at_for(
         .map_err(|_| AppError::Auth(format!("{provider} sent an unreadable answer")))
 }
 
+#[derive(Deserialize)]
+struct OAuthErrorBody {
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+/// Maps Entra ID / Microsoft OAuth error codes and descriptions from either
+/// a loopback redirect or a token endpoint JSON error to typed `sign_in` codes.
+fn classify_microsoft_oauth_error(error: &str, description: Option<&str>) -> Option<AppError> {
+    let desc = description.unwrap_or_default();
+    let matches_any = |codes: &[&str]| {
+        codes
+            .iter()
+            .any(|code| error.contains(code) || desc.contains(code))
+    };
+    if matches_any(&[
+        "AADSTS65001",
+        "AADSTS90094",
+        "consent_required",
+        "admin_consent_required",
+    ]) {
+        return Some(AppError::sign_in(
+            sign_in::ADMIN_CONSENT,
+            "Microsoft 365 administrator consent is required",
+        ));
+    }
+    if matches_any(&[
+        "AADSTS53003",
+        "AADSTS53000",
+        "AADSTS53001",
+        "AADSTS53002",
+        "AADSTS50076",
+        "AADSTS50158",
+    ]) {
+        return Some(AppError::sign_in(
+            sign_in::CONDITIONAL_ACCESS,
+            "Microsoft 365 Conditional Access blocked sign-in",
+        ));
+    }
+    None
+}
+
 /// What a refused token request means. A revoked or expired grant needs a new
 /// sign-in; a busy or throttling token endpoint is a network failure, which must
 /// not pause the account. Any other refusal (such as `invalid_client`) is Auth.
 fn token_failure(provider: &str, status: reqwest::StatusCode, body: &[u8]) -> AppError {
-    if String::from_utf8_lossy(body).contains("invalid_grant") {
-        return if provider == "Google" {
-            AppError::sign_in(sign_in::EXPIRED, "Google sign-in expired")
-        } else {
-            AppError::Auth(format!("{provider} sign-in expired; sign in again"))
+    let lossy = String::from_utf8_lossy(body);
+    let parsed = serde_json::from_slice::<OAuthErrorBody>(body).ok();
+    if provider == "Microsoft" {
+        let (err_code, desc) = match &parsed {
+            Some(b) => (
+                b.error.as_deref().unwrap_or(""),
+                b.error_description.as_deref(),
+            ),
+            None => (lossy.as_ref(), Some(lossy.as_ref())),
         };
+        if let Some(mapped) = classify_microsoft_oauth_error(err_code, desc) {
+            return mapped;
+        }
+    }
+    if parsed
+        .as_ref()
+        .and_then(|b| b.error.as_deref())
+        .is_some_and(|e| e == "invalid_grant")
+        || lossy.contains("invalid_grant")
+    {
+        let message = if provider == "Google" {
+            "Google sign-in expired".to_string()
+        } else {
+            format!("{provider} sign-in expired; sign in again")
+        };
+        return AppError::sign_in(sign_in::EXPIRED, message);
     }
     if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         return AppError::network(
@@ -1350,7 +1556,19 @@ mod tests {
     async fn microsoft_token_exchange_and_refresh_work_against_fake_http() {
         use crate::test_support::fake_http::{Reply, serve};
 
-        let id_token = fake_id_token(r#"{"preferred_username":"ana@live.com","name":"Ana"}"#);
+        let tid = PERSONAL_TENANT;
+        let exp = chrono::Utc::now().timestamp() + 3600;
+        let id_token = fake_id_token(
+            &serde_json::json!({
+                "preferred_username": "ana@live.com",
+                "name": "Ana",
+                "tid": tid,
+                "iss": format!("https://login.microsoftonline.com/{tid}/v2.0"),
+                "aud": "ms-cid",
+                "exp": exp,
+            })
+            .to_string(),
+        );
         let exchange_body = serde_json::json!({
             "access_token": "ms-at-1",
             "expires_in": 3600,
@@ -1393,6 +1611,7 @@ mod tests {
             &loopback(),
             &format!("{base}/exchange"),
             &client,
+            MicrosoftKind::Personal,
             "auth-code",
             "pkce-verifier",
             "http://localhost:5001",
@@ -1414,11 +1633,252 @@ mod tests {
         let err = refresh_microsoft_at(&loopback(), &format!("{base}/expired"), &client, "ms-rt-1")
             .await
             .unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some(sign_in::EXPIRED));
         assert_eq!(
             err.to_string(),
             "Sign-in failed: Microsoft sign-in expired; sign in again"
         );
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn microsoft_work_authorization_url_targets_organizations() {
+        let url = microsoft_authorization_url_for(
+            MicrosoftKind::Work,
+            "ms-client-id",
+            "http://localhost:5001",
+            "chal-work",
+            "st-work",
+            Some("ana@contoso.com"),
+        );
+        let parsed = url::Url::parse(&url).unwrap();
+        let q: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+        assert!(url.starts_with(MICROSOFT_WORK_AUTH_URL));
+        assert!(parsed.path().contains("/organizations/"));
+        assert_eq!(q["client_id"], "ms-client-id");
+        assert_eq!(q["scope"], MICROSOFT_SCOPES);
+        assert_eq!(q["login_hint"], "ana@contoso.com");
+    }
+
+    #[test]
+    fn validate_microsoft_id_token_enforces_tid_iss_aud_exp_and_work_tenant_gate() {
+        let work_tid = "11111111-2222-3333-4444-555555555555";
+        let now = 1_700_000_000i64;
+        let make_token =
+            |tid: Option<&str>, iss: Option<&str>, aud: Option<&str>, exp: Option<i64>| {
+                let mut obj = serde_json::Map::new();
+                obj.insert("email".into(), serde_json::json!("ana@contoso.com"));
+                obj.insert("name".into(), serde_json::json!("Ana"));
+                if let Some(t) = tid {
+                    obj.insert("tid".into(), serde_json::json!(t));
+                }
+                if let Some(i) = iss {
+                    obj.insert("iss".into(), serde_json::json!(i));
+                }
+                if let Some(a) = aud {
+                    obj.insert("aud".into(), serde_json::json!(a));
+                }
+                if let Some(e) = exp {
+                    obj.insert("exp".into(), serde_json::json!(e));
+                }
+                fake_id_token(&serde_json::Value::Object(obj).to_string())
+            };
+
+        let valid_work = make_token(
+            Some(work_tid),
+            Some(&format!(
+                "https://login.microsoftonline.com/{work_tid}/v2.0"
+            )),
+            Some("ms-cid"),
+            Some(now + 60),
+        );
+        let info =
+            validate_microsoft_id_token(&valid_work, "ms-cid", MicrosoftKind::Work, now).unwrap();
+        assert_eq!(info.email, "ana@contoso.com");
+
+        // Clock skew within 5 minutes (exp = now - 299 -> exp + 300 > now) is accepted.
+        let skew_ok = make_token(
+            Some(work_tid),
+            Some(&format!(
+                "https://login.microsoftonline.com/{work_tid}/v2.0"
+            )),
+            Some("ms-cid"),
+            Some(now - 299),
+        );
+        assert!(validate_microsoft_id_token(&skew_ok, "ms-cid", MicrosoftKind::Work, now).is_ok());
+
+        // Expired beyond 5-minute clock skew is rejected.
+        let expired = make_token(
+            Some(work_tid),
+            Some(&format!(
+                "https://login.microsoftonline.com/{work_tid}/v2.0"
+            )),
+            Some("ms-cid"),
+            Some(now - 300),
+        );
+        assert!(validate_microsoft_id_token(&expired, "ms-cid", MicrosoftKind::Work, now).is_err());
+
+        // Invalid tid (not UUID).
+        let bad_tid = make_token(
+            Some("not-a-uuid"),
+            Some("https://login.microsoftonline.com/not-a-uuid/v2.0"),
+            Some("ms-cid"),
+            Some(now + 60),
+        );
+        assert!(validate_microsoft_id_token(&bad_tid, "ms-cid", MicrosoftKind::Work, now).is_err());
+
+        // Issuer mismatch.
+        let wrong_iss = make_token(
+            Some(work_tid),
+            Some("https://login.microsoftonline.com/99999999-2222-3333-4444-555555555555/v2.0"),
+            Some("ms-cid"),
+            Some(now + 60),
+        );
+        assert!(
+            validate_microsoft_id_token(&wrong_iss, "ms-cid", MicrosoftKind::Work, now).is_err()
+        );
+
+        // Audience mismatch.
+        let wrong_aud = make_token(
+            Some(work_tid),
+            Some(&format!(
+                "https://login.microsoftonline.com/{work_tid}/v2.0"
+            )),
+            Some("other-cid"),
+            Some(now + 60),
+        );
+        assert!(
+            validate_microsoft_id_token(&wrong_aud, "ms-cid", MicrosoftKind::Work, now).is_err()
+        );
+
+        // Missing or extreme negative exp must fail closed.
+        let missing_exp = make_token(
+            Some(work_tid),
+            Some(&format!(
+                "https://login.microsoftonline.com/{work_tid}/v2.0"
+            )),
+            Some("ms-cid"),
+            None,
+        );
+        assert!(
+            validate_microsoft_id_token(&missing_exp, "ms-cid", MicrosoftKind::Work, now).is_err()
+        );
+        let negative_exp = make_token(
+            Some(work_tid),
+            Some(&format!(
+                "https://login.microsoftonline.com/{work_tid}/v2.0"
+            )),
+            Some("ms-cid"),
+            Some(i64::MIN),
+        );
+        assert!(
+            validate_microsoft_id_token(&negative_exp, "ms-cid", MicrosoftKind::Work, now).is_err()
+        );
+
+        // Personal tenant accepted for Personal, rejected for Work (even unhyphenated).
+        let personal_token = make_token(
+            Some(PERSONAL_TENANT),
+            Some(&format!(
+                "https://login.microsoftonline.com/{PERSONAL_TENANT}/v2.0"
+            )),
+            Some("ms-cid"),
+            Some(now + 60),
+        );
+        assert!(
+            validate_microsoft_id_token(&personal_token, "ms-cid", MicrosoftKind::Personal, now)
+                .is_ok()
+        );
+        assert!(
+            validate_microsoft_id_token(&personal_token, "ms-cid", MicrosoftKind::Work, now)
+                .is_err()
+        );
+        let personal_compact = make_token(
+            Some("9188040d6c674c5bb11236a304b66dad"),
+            Some(&format!(
+                "https://login.microsoftonline.com/{PERSONAL_TENANT}/v2.0"
+            )),
+            Some("ms-cid"),
+            Some(now + 60),
+        );
+        assert!(
+            validate_microsoft_id_token(&personal_compact, "ms-cid", MicrosoftKind::Work, now)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn microsoft_redirect_and_token_errors_map_to_typed_sign_in_codes() {
+        let denied = parse_redirect_for(
+            "GET /?error=access_denied&state=abc HTTP/1.1",
+            "abc",
+            "Microsoft",
+        )
+        .unwrap_err();
+        assert_eq!(denied.detail().as_deref(), Some(sign_in::ACCESS_DENIED));
+
+        let consent_redirect = parse_redirect_for(
+            "GET /?error=access_denied&error_description=AADSTS90094%3A+admin+consent+required&state=abc HTTP/1.1",
+            "abc",
+            "Microsoft",
+        )
+        .unwrap_err();
+        assert_eq!(
+            consent_redirect.detail().as_deref(),
+            Some(sign_in::ADMIN_CONSENT)
+        );
+
+        let ca_access_denied = parse_redirect_for(
+            "GET /?error=access_denied&error_description=AADSTS53003%3A+Blocked+by+Conditional+Access&state=abc HTTP/1.1",
+            "abc",
+            "Microsoft",
+        )
+        .unwrap_err();
+        assert_eq!(
+            ca_access_denied.detail().as_deref(),
+            Some(sign_in::CONDITIONAL_ACCESS)
+        );
+
+        let consent_code = parse_redirect_for(
+            "GET /?error=consent_required&state=abc HTTP/1.1",
+            "abc",
+            "Microsoft",
+        )
+        .unwrap_err();
+        assert_eq!(
+            consent_code.detail().as_deref(),
+            Some(sign_in::ADMIN_CONSENT)
+        );
+
+        let ca_redirect = parse_redirect_for(
+            "GET /?error=interaction_required&error_description=AADSTS53003%3A+blocked&state=abc HTTP/1.1",
+            "abc",
+            "Microsoft",
+        )
+        .unwrap_err();
+        assert_eq!(
+            ca_redirect.detail().as_deref(),
+            Some(sign_in::CONDITIONAL_ACCESS)
+        );
+
+        let token_consent = token_failure(
+            "Microsoft",
+            reqwest::StatusCode::BAD_REQUEST,
+            br#"{"error":"invalid_grant","error_description":"AADSTS65001: user has not consented"}"#,
+        );
+        assert_eq!(
+            token_consent.detail().as_deref(),
+            Some(sign_in::ADMIN_CONSENT)
+        );
+
+        let token_ca = token_failure(
+            "Microsoft",
+            reqwest::StatusCode::BAD_REQUEST,
+            br#"{"error":"invalid_grant","error_description":"AADSTS50076: MFA required"}"#,
+        );
+        assert_eq!(
+            token_ca.detail().as_deref(),
+            Some(sign_in::CONDITIONAL_ACCESS)
+        );
     }
 
     #[test]

@@ -429,6 +429,53 @@ mod core_tests {
         assert_eq!(other.remote_images, RemoteImages::Blocked);
         let none = parse_message(SIMPLE, &at(1), true, &[], false).unwrap();
         assert_eq!(none.remote_images, RemoteImages::None);
+        assert_eq!(none.trackers_blocked, 0);
+    }
+
+    const TRACKED_MAIL: &[u8] = b"From: Ana <Ana@Example.com>\r\nSubject: digest\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p><img src=\"https://img.example/banner.png\" width=\"600\" height=\"200\"><img src=\"https://img.example/open.gif\" width=\"1\" height=\"1\"><img src=\"https://track.hubspot.com/t.png\" width=\"20\" height=\"20\">\r\n";
+
+    #[test]
+    fn parse_message_counts_trackers_and_keeps_them_blocked_when_showing_images() {
+        use crate::model::RemoteImages;
+        let blocked = parse_message(TRACKED_MAIL, &at(2), false, &[], false).unwrap();
+        assert_eq!(blocked.remote_images, RemoteImages::Blocked);
+        assert_eq!(blocked.trackers_blocked, 2);
+        assert!(!blocked.html.contains("banner.png"));
+        assert!(!blocked.html.contains("open.gif"));
+        assert!(!blocked.html.contains("hubspot.com"));
+
+        let shown = parse_message(TRACKED_MAIL, &at(2), true, &[], false).unwrap();
+        assert_eq!(shown.remote_images, RemoteImages::Shown);
+        assert_eq!(shown.trackers_blocked, 2);
+        assert!(shown.html.contains("https://img.example/banner.png"));
+        assert!(!shown.html.contains("open.gif"));
+        assert!(!shown.html.contains("hubspot.com"));
+
+        let trusted = parse_message(
+            TRACKED_MAIL,
+            &at(2),
+            false,
+            &["ana@example.com".to_string()],
+            false,
+        )
+        .unwrap();
+        assert_eq!(trusted.remote_images, RemoteImages::Shown);
+        assert_eq!(trusted.trackers_blocked, 2);
+        assert!(trusted.html.contains("https://img.example/banner.png"));
+        assert!(!trusted.html.contains("open.gif"));
+        assert!(!trusted.html.contains("hubspot.com"));
+
+        let junk = parse_message(
+            TRACKED_MAIL,
+            &at(2),
+            true,
+            &["ana@example.com".to_string()],
+            true,
+        )
+        .unwrap();
+        assert_eq!(junk.remote_images, RemoteImages::Blocked);
+        assert_eq!(junk.trackers_blocked, 2);
+        assert!(!junk.html.contains("banner.png"));
     }
 }
 

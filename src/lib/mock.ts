@@ -630,15 +630,17 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return account;
     }
     case "add_microsoft_account": {
-      const email = (args.loginHint as string | null) ?? "someone@outlook.com";
+      const kind = args.kind as "personal" | "work" | null | undefined;
+      const isWork = kind === "work";
+      const email = (args.loginHint as string | null) ?? (isWork ? "someone@company.com" : "someone@outlook.com");
       const account: Account = {
         id: `microsoft-${Date.now()}`,
         displayName: email.split("@")[0],
         email,
         username: email,
         imap: { host: "outlook.office365.com", port: 993, security: "tls" },
-        smtp: { host: "smtp-mail.outlook.com", port: 587, security: "starttls" },
-        auth: "microsoft-oauth",
+        smtp: { host: isWork ? "smtp.office365.com" : "smtp-mail.outlook.com", port: 587, security: "starttls" },
+        auth: isWork ? "microsoft-work-oauth" : "microsoft-oauth",
       };
       accounts.push(account);
       return account;
@@ -1076,6 +1078,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         html,
         text: m.text,
         remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+        trackersBlocked: 0,
         seen: wasSeen,
         flagged: m.flagged,
         senderState:
@@ -1225,6 +1228,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
           subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
           messageId: m.messageId, references: [], html, text: m.text, attachments: [],
           remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+          trackersBlocked: 0,
           seen: m.seen, flagged: m.flagged, senderState: { kind: "unknown" },
         },
         bcc: extra?.bcc ?? [],

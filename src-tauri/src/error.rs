@@ -138,6 +138,12 @@ pub mod sign_in {
     pub const MISSING_SCOPE: &str = "missing_scope";
     /// Re-authentication signed in with another account than the one re-authenticated.
     pub const ACCOUNT_MISMATCH: &str = "account_mismatch";
+    /// An organization administrator must grant consent for Mindy.
+    pub const ADMIN_CONSENT: &str = "admin_consent";
+    /// Conditional Access or MFA policy blocked sign-in.
+    pub const CONDITIONAL_ACCESS: &str = "conditional_access";
+    /// The organization disabled IMAP or SMTP AUTH for this mailbox.
+    pub const AUTH_DISABLED: &str = "auth_disabled";
 }
 
 /// Detail codes of a `storage` error.
@@ -671,6 +677,17 @@ mod tests {
         assert_eq!(err.to_string(), "Sign-in failed: Google sign-in expired");
         assert!(AppError::Auth("x".into()).is_auth());
         assert!(!AppError::Timeout.is_auth());
+
+        for (code, expected) in [
+            (sign_in::ADMIN_CONSENT, "admin_consent"),
+            (sign_in::CONDITIONAL_ACCESS, "conditional_access"),
+            (sign_in::AUTH_DISABLED, "auth_disabled"),
+        ] {
+            let err = AppError::sign_in(code, "work sign-in blocked");
+            assert_eq!(err.kind(), ErrorKind::Auth);
+            assert!(err.is_auth());
+            assert_eq!(err.detail().as_deref(), Some(expected));
+        }
     }
 
     #[test]

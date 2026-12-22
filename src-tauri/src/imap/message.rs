@@ -166,6 +166,7 @@ pub fn parse_message(
         text,
         attachments,
         remote_images,
+        trackers_blocked: sanitized.trackers,
         seen: false,
         flagged: false,
         sender_state: SenderState::Unknown,

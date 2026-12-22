@@ -24,6 +24,7 @@
   import { avatarHue, initials } from "#lib/reader-avatar";
   import SenderAvatar from "./SenderAvatar.svelte";
   import SenderBadge from "./SenderBadge.svelte";
+  import TrackerNote from "./TrackerNote.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
 
   const detail = $derived(mail.reader.detail);
@@ -386,6 +387,8 @@
               {/if}
             </div>
           {/if}
+
+          <TrackerNote count={detail.trackersBlocked} imagesShown={detail.remoteImages === "shown" && !junkImages} />
 
           <div class={["body", mailUsesLightSheet && "light-sheet"]}>
             {#if detail.html.trim() && !showOriginal && !junkImages}

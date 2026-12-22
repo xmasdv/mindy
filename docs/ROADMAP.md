@@ -6,14 +6,14 @@ Phases are ordered by dependency, not dates. Items in later phases are intention
 |---|---|---|
 | 1.5.0 | Current | Usable, safe-by-default, always-online multi-account IMAP client |
 | 2. Hardening | Next (code-signing certificates) | Trust, distribution and real-world testing |
-| 3. Next features | In progress | Online contact sync, Google Calendar, Microsoft 365 OAuth |
+| 3. Next features | In progress | Online contact sync, Google Calendar, richer unified views |
 | 4. Later | Ideas | Unscheduled |
 
 ## Released through 1.5.0
 
 Implemented and documented in the [user guide](USER_GUIDE.md):
 
-- **Accounts:** generic IMAP/SMTP password accounts, Gmail OAuth (PKCE loopback, XOAUTH2), and personal Microsoft OAuth (Outlook.com, Hotmail, Live, shipped in 1.1.0); credentials in the OS credential store; server autodiscovery; edit, delete and reorder accounts in Settings → Accounts; **Sign in again** for expired or revoked OAuth tokens.
+- **Accounts:** generic IMAP/SMTP password accounts, Gmail OAuth (PKCE loopback, XOAUTH2), personal Microsoft OAuth (Outlook.com, Hotmail, Live, shipped in 1.1.0), and Microsoft 365 work and school OAuth ([#226](https://github.com/xmasdv/mindy/issues/226), unreleased on `main`); credentials in the OS credential store; server autodiscovery; edit, delete and reorder accounts in Settings → Accounts; **Sign in again** for expired or revoked OAuth tokens.
 - **Reading:** folder tree with unread badges, collapsible sidebar (`Ctrl+\`), unified **All inboxes** (Unread, Flagged, search across accounts, with an account chip), paged lists, previews for every message type, server-side search, optional **Conversations** ([#211](https://github.com/xmasdv/mindy/issues/211), shipped in 1.5.0), standalone message windows (double-click), a sanitized reader that uses the full pane width, dark-mode message rendering, reply inside the reader.
 - **Folders:** create, rename, move, delete, empty and **Mark all as read**; Trash, Junk, Drafts, Sent and Archive recognized in many languages and mappable per account.
 - **Writing:** rich-text composer with HTML and plain-text parts, attachments (25 MB), forwards with original attachments, server drafts, undo send (background send), recipient suggestions from the encrypted address book and this session, several HTML signatures with inline images and sender identities (aliases).
@@ -39,7 +39,6 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 - **Contacts remaining work (from [#236](https://github.com/xmasdv/mindy/issues/236)):**
   1. **Remaining import sources ([#230](https://github.com/xmasdv/mindy/issues/230)):** Thunderbird profiles and addresses collected from Sent.
   2. **Online contacts ([#231](https://github.com/xmasdv/mindy/issues/231)):** Google Contacts, Microsoft contacts and CardDAV (iCloud, Fastmail, Nextcloud), read-only at first. Google Contacts waits for the current Google verification, because it adds a new permission that Google reviews again.
-- **Microsoft 365 OAuth** ([#226](https://github.com/xmasdv/mindy/issues/226)) for work and school accounts (personal Outlook.com/Hotmail/Live OAuth shipped in 1.1.0).
 - Richer unified views (other folders).
 
 Google Calendar and Google Contacts need new Google permissions, each reviewed by Google (see [PRODUCT.md](PRODUCT.md#known-limits)).

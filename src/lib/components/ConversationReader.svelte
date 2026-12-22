@@ -18,6 +18,7 @@
   import MessageFrame from "./MessageFrame.svelte";
   import SenderAvatar from "./SenderAvatar.svelte";
   import SenderBadge from "./SenderBadge.svelte";
+  import TrackerNote from "./TrackerNote.svelte";
 
   interface Props {
     /** All members of the conversation, newest first. */
@@ -327,6 +328,8 @@
         </div>
       {/if}
 
+      <TrackerNote count={anchorDetail.trackersBlocked} imagesShown={anchorDetail.remoteImages === "shown" && !junkImages} />
+
       <div class={["body", mailUsesLightSheet && "light-sheet"]}>
         {#if anchorDetail.html.trim() && !showOriginal && !junkImages}
           <MessageFrame html={anchorDetail.html} title={t("reader.bodyTitle", { subject: anchorDetail.subject })} originalColours={showOriginalColours} />
@@ -438,6 +441,8 @@
                     {/each}
                   </ul>
                 {/if}
+
+                <TrackerNote count={detail.trackersBlocked} imagesShown={detail.remoteImages === "shown" && !memberJunkImages(member, detail)} />
 
                 <div class={["body", mailUsesLightSheet && "light-sheet"]}>
                   {#if detail.html.trim() && !showOriginal && !memberJunkImages(member, detail)}

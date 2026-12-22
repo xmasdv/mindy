@@ -113,6 +113,8 @@ async function call<T>(command: ApiCommand, args?: Record<string, unknown>): Pro
   throw new Error("Mindy must run inside its desktop app.");
 }
 
+export type MicrosoftAccountKind = "personal" | "work";
+
 export const api = {
   listAccounts: () => call<Account[]>("list_accounts"),
   googleSignInAvailable: () => call<boolean>("google_sign_in_available"),
@@ -121,8 +123,8 @@ export const api = {
   addPasswordAccount: (input: NewPasswordAccount) => call<Account>("add_password_account", { input }),
   addGoogleAccount: (loginHint?: string) =>
     call<Account>("add_google_account", { loginHint: loginHint || null }),
-  addMicrosoftAccount: (loginHint?: string) =>
-    call<Account>("add_microsoft_account", { loginHint: loginHint || null }),
+  addMicrosoftAccount: (loginHint?: string, kind?: MicrosoftAccountKind) =>
+    call<Account>("add_microsoft_account", { loginHint: loginHint || null, kind: kind ?? null }),
   /** Saves an account edit; a changed server, username or password is tested by signing in first. */
   updateAccount: (input: AccountUpdateInput) => call<Account>("update_account", { input }),
   /** Explicitly retries an auth-paused account with a single interactive sign-in probe. */

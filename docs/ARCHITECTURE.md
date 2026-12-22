@@ -151,7 +151,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `discover_mail_settings` | Server settings for an email address: built-in provider table, then the provider's autoconfig, then verified host guesses (see [Network destinations](SECURITY.md#network-destinations)) |
 | `add_password_account` | `Account`; logs in before saving; the password goes to the credential store |
 | `add_google_account` | `Account` after the browser PKCE sign-in (`loginHint?`) |
-| `add_microsoft_account` | `Account` after the Microsoft browser PKCE sign-in for Outlook.com, Hotmail and Live (`loginHint?`) |
+| `add_microsoft_account` | `Account` after the Microsoft browser PKCE sign-in for personal Outlook.com/Hotmail/Live or Microsoft 365 work/school (`loginHint?`, `kind?`: `"personal"` \| `"work"`) |
 | `update_account` | Edits name, servers, security, username and optionally the password of an account; verifies the login before saving |
 | `retry_account` | Explicitly retries an auth-paused account with a single interactive sign-in probe and wakes its watcher on success |
 | `reauth_account` | Signs an OAuth account (Google or Microsoft) in again as the same address (`accountId`): the sign-in must be that account, its refresh token is replaced, the pause and cached token are cleared and the watcher restarts. Settings, rules, signatures, identities and the local index are kept |

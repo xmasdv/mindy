@@ -8,7 +8,7 @@ export type FolderRef = { accountId: string, folder: string, uidValidity: number
 export type MessageRef = { accountId: string, folder: string, uidValidity: number, uid: number, };
 export type Security = "tls" | "starttls";
 export type ServerConfig = { host: string, port: number, security: Security, };
-export type AuthMethod = "password" | "google-oauth" | "microsoft-oauth";
+export type AuthMethod = "password" | "google-oauth" | "microsoft-oauth" | "microsoft-work-oauth";
 export type FolderRole = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive" | "all" | "flagged";
 export type SpecialFolders = { trash?: string, junk?: string, drafts?: string, sent?: string, archive?: string, };
 export type SpecialFoldersInfo = { mapping: SpecialFolders, detected: SpecialFolders, };
@@ -271,7 +271,7 @@ html: string,
 /**
  * Plain-text body, used for quoting replies.
  */
-text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, seen: boolean, flagged: boolean, senderState: SenderState, accountId: string, folder: string, uidValidity: number, uid: number, };
+text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, trackersBlocked: number, seen: boolean, flagged: boolean, senderState: SenderState, accountId: string, folder: string, uidValidity: number, uid: number, };
 export type AttachmentRef = { path: string, };
 export type ForwardAttachments = { message: MessageRef, indexes: Array<number>, };
 export type OutgoingMessage = { accountId: string, 

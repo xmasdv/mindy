@@ -10,12 +10,22 @@
 //! client config, and nothing may turn verification off: `clippy.toml`
 //! (`disallowed-methods`) makes clippy refuse `reqwest::Client::builder`,
 //! `reqwest::Client::new`, `danger_accept_invalid_certs`,
-//! `rustls::ClientConfig::builder` and `ConfigBuilder::dangerous` anywhere
-//! else, so the rule is enforced on the code itself, not on its text.
+//! `rustls::ClientConfig::builder`, `rustls::ClientConfig::builder_with_provider`,
+//! `rustls::ClientConfig::builder_with_details` and `ConfigBuilder::dangerous`
+//! anywhere else, so the rule is enforced on the code itself, not on its text.
 
 use std::sync::Arc;
 
 use rustls_platform_verifier::BuilderVerifierExt;
+
+/// Returns the process-wide TLS crypto provider, installing it on first use.
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    crate::install_tls_provider();
+    Arc::clone(
+        rustls::crypto::CryptoProvider::get_default()
+            .expect("install_tls_provider installs the default CryptoProvider"),
+    )
+}
 
 /// The only way to start an HTTPS client: it installs the TLS provider first,
 /// so no caller can build a client before one exists.
@@ -34,10 +44,12 @@ pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
     reason = "the one sanctioned rustls client config, built on the platform verifier (see clippy.toml)"
 )]
 pub(crate) fn client_config() -> Result<rustls::ClientConfig, rustls::Error> {
-    crate::install_tls_provider();
-    Ok(rustls::ClientConfig::builder()
-        .with_platform_verifier()?
-        .with_no_client_auth())
+    Ok(
+        rustls::ClientConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()?
+            .with_platform_verifier()?
+            .with_no_client_auth(),
+    )
 }
 
 /// A connector over [`client_config`]. If the platform verifier cannot start,
@@ -55,8 +67,9 @@ pub(crate) fn connector() -> tokio_rustls::TlsConnector {
     reason = "the sanctioned reject-everything fallback config (see clippy.toml)"
 )]
 fn failing_config() -> rustls::ClientConfig {
-    crate::install_tls_provider();
-    rustls::ClientConfig::builder()
+    rustls::ClientConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("ring provider supports rustls safe default protocol versions")
         .with_root_certificates(rustls::RootCertStore::empty())
         .with_no_client_auth()
 }
