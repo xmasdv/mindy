@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Native `mailto:` links and local `.eml` file viewer:** Mindy now accepts `mailto:` URIs and `.eml` files on cold start, single-instance handoff (Windows/Linux), and macOS open events, registering `.eml` file associations and the macOS `mailto` scheme. Clicking a `mailto:` link opens a pre-filled compose window (`to`, `cc`, `bcc`, `subject`, `body`) without auto-sending and ignores unsafe parameters; opening a local `.eml` file renders it in a standalone read-only window through the same HTML sanitizer with remote images blocked and no server upload.
+
 ## [1.5.0] - 2026-12-18
 
 ### Added
