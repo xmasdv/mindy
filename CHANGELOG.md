@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Sender authenticity in the reader and Inbox list:** Mindy now shows the receiving server's authentication verdict next to the sender in the reader (including conversations and standalone message windows) using the same `Authentication-Results` check as trusted senders and brand logos, with no extra network lookups: a discreet check with the authenticated domain when verified, a calm warning when the sender could not be confirmed, a **via** label when authenticated through another domain (such as a mailing service), and a clear display-name spoof warning when a display name shows a different email address than the real sender. Messages without authentication headers or before the account's server identity is learned stay neutral, and Junk never shows a badge. A discreet warning dot also marks unverified senders in the Inbox list (on by default; toggle in **Settings → Privacy and security → Mark unverified senders in the list**).
+
 ## [1.5.0] - 2026-12-18
 
 ### Added

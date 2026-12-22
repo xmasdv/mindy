@@ -50,7 +50,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `commands/attachments.rs` | Save, open and export (every file goes through `attachment_safety`) |
 | `commands/rules.rs`, `commands/signatures.rs` | Rules and signatures |
 | `commands/identity.rs` | Sender identities |
-| `commands/privacy.rs` | Brand-logo switch, sender logo lookup, trusted senders |
+| `commands/privacy.rs` | Brand-logo switch, sender logo lookup, trusted senders, Inbox unverified-sender list marker setting |
 | `commands/settings.rs` | Language, notifications, taskbar badge, header index switch and erase |
 | `shell.rs` | Tray, autostart, `general.json`, notification clicks, and settings commands; tray Quit (`quit_app` / `cancel_quit`) |
 | `window_placement.rs` | `window-placement.json`: main-window normal bounds and maximized state persistence (`write_atomic`), plus multi-monitor work-area restoration (`restore_rect`) |
@@ -85,7 +85,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `safe_http.rs` | The one HTTP fetcher (https only, size and time caps, destination vetting, pinned addresses, no redirects off the scope); used by autodiscovery, signature images and brand logos |
 | `autodiscover.rs` | Account autodiscovery: built-in providers, autoconfig XML, verified host guesses |
 | `brand_logos.rs` | Sender brand logos (BIMI and site icon) cached per organisational domain in an encrypted index |
-| `trusted.rs` | `trusted_senders.json` and the sender-verified verdict (`Authentication-Results`, authserv-id) |
+| `trusted.rs` | `trusted_senders.json`, the sender-verified verdict (`Authentication-Results`, authserv-id), `SenderState` (verified, unverified, via, spoofed, unknown), and display-name spoof detection |
 | `attachment_safety.rs`, `attachment_open.rs` | Attachment name sanitizer, one risk classifier, Windows Attachment Manager scan and Mark-of-the-Web; staging for "Open" |
 | `sanitize.rs`, `css.rs` | HTML sanitizing (ammonia allowlist, remote content removal; a variant for user-written HTML that keeps `https` images); conservative CSS parsing and serialization (cssparser) |
 | `signatures.rs`, `signature_images.rs` | `signatures.json` (signatures and default per account); embeds signature images at save time (safe one-time download, magic-byte checks, optimization with the `image` crate, `data:` URI) |
@@ -141,7 +141,7 @@ One identity everywhere: `MessageRef { accountId, folder, uidValidity, uid }` (R
 
 Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in a `src-tauri/src/commands/` module (or `shell.rs`) and wrapped in `src/lib/api.ts`. The names live once in `src/lib/commands.ts`; `commands.test.ts` checks them, and every argument name, against the Rust signatures and the browser-preview mock, and checks that this table lists exactly `API_COMMANDS`. Arguments are camelCase. A message-addressing argument is always typed: `message` / `messages` are `MessageRef` / `MessageRef[]`, `draft` / `previous` a `DraftRef` (= `MessageRef`), a `folder` that names a generation a `FolderRef`; a bare UID never crosses IPC. Errors are typed (see [Typed errors](#typed-errors)). Six more commands, `read_language`, `set_language`, `updater_configured`, `log_updater_failure`, `quit_app` and `cancel_quit`, are invoked directly by the desktop shell code (`SHELL_COMMANDS`: language, updater and quit) and are not in this table. Quit (tray) first emits `shell:quit-requested`: the interface dispatches every pending send at once and calls `quit_app` when all succeeded (immediately when none is pending), or `cancel_quit` when one failed (it is restored on screen); the backend exits by itself 15 s after the request unless cancelled.
 
-`MessageSummary` carries `senderVerified: boolean`, the verdict described in [SECURITY.md](SECURITY.md#authentication-of-the-sender); `OutgoingMessage` carries `source?` (the `MessageRef` being answered), `identityId?` (an alias owned by the same account), `html?`, `attachments?: {path}[]` (read at send time), `forwardAttachments?: {message: MessageRef, indexes}` (re-fetched from the server at send time) and `draft?: DraftRef`.
+`MessageSummary` carries `senderVerified: boolean` and `senderState?: SenderState`, and `MessageDetail` carries `senderState: SenderState`, all derived from `SenderCheck` as described in [SECURITY.md](SECURITY.md#authentication-of-the-sender); `OutgoingMessage` carries `source?` (the `MessageRef` being answered), `identityId?` (an alias owned by the same account), `html?`, `attachments?: {path}[]` (read at send time), `forwardAttachments?: {message: MessageRef, indexes}` (re-fetched from the server at send time) and `draft?: DraftRef`.
 
 | Command | Purpose |
 |---|---|
@@ -171,7 +171,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `empty_folder` | Permanently deletes the Trash/Junk messages of that folder generation up to `maxUid`; returns how many |
 | `mark_folder_read` | `accountId, folder`: marks every unread message of the folder as read; returns how many |
 | `folder_status` | `{path, unseen, total}[]` through IMAP STATUS; folders the server refuses are omitted |
-| `list_messages` | `MessagePage` (page 0 = newest); each summary carries `senderVerified` |
+| `list_messages` | `MessagePage` (page 0 = newest); each summary carries `senderVerified` and `senderState` |
 | `list_conversations` | `ConversationPage` of grouped folder conversations (#211) |
 | `conversation_members` | `MessageRef[]` of members in a conversation, optionally including Sent replies (#211) |
 | `conversation_action` | Applies a folder-scoped action (`ConversationAction`) to every member of a conversation (#211) |

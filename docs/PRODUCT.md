@@ -49,7 +49,7 @@ An export to vCard writes a plain `.vcf` file to a place you choose; that file i
 | Accounts | Generic IMAP/SMTP with password (or app password); Gmail via OAuth 2.0 (PKCE) and personal Outlook.com/Hotmail/Live accounts via **Sign in with Microsoft** (OAuth 2.0 + PKCE) |
 | Navigation | Folder tree per account with unread badges; collapsible sidebar (<kbd>Ctrl</kbd>+<kbd>\</kbd>, persisted across restarts); unified **All inboxes**, **Unread**, **Flagged**, and cross-account search (shown with two or more accounts) |
 | Notifications | Desktop notifications for new INBOX mail through IMAP IDLE; clicking one opens the message; switch on or off in the sidebar or Settings → Notifications |
-| Reading | Paged message list (newest first), server-side search, optional **Conversations** (off by default), standalone message windows (double-click), sanitized HTML reader with dark-mode message rendering (and per-message **Show original colours**) |
+| Reading | Paged message list (newest first), server-side search, optional **Conversations** (off by default), standalone message windows (double-click), sender authenticity indicators in the reader (verified, unverified, via, display-name spoof) with an optional Inbox list marker (Settings → Privacy and security), sanitized HTML reader with dark-mode message rendering (and per-message **Show original colours**) |
 | Writing | Rich-text composer (bold, italic, underline, links, lists, quotes) sent as HTML with a plain-text alternative; reply, forward (SMTP) |
 | Drafts | Server drafts: the composer autosaves to the account's IMAP Drafts folder and drafts resume from there |
 | Signatures | Several named HTML signatures, a default per account, a picker in the composer |
