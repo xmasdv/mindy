@@ -20,14 +20,14 @@ const cancelSignIn = vi.fn(async () => {
   return null;
 });
 const microsoftSignInAvailable = vi.fn(async () => false);
-const addMicrosoftAccount = vi.fn(async (loginHint?: string) => ({
+const addMicrosoftAccount = vi.fn(async (loginHint?: string, kind?: "personal" | "work") => ({
   id: "ms-1",
   displayName: "Ana",
-  email: loginHint ?? "ana@hotmail.com",
-  username: loginHint ?? "ana@hotmail.com",
+  email: loginHint ?? (kind === "work" ? "ana@contoso.com" : "ana@hotmail.com"),
+  username: loginHint ?? (kind === "work" ? "ana@contoso.com" : "ana@hotmail.com"),
   imap: { host: "outlook.office365.com", port: 993, security: "tls" as const },
-  smtp: { host: "smtp-mail.outlook.com", port: 587, security: "starttls" as const },
-  auth: "microsoft-oauth" as const,
+  smtp: { host: kind === "work" ? "smtp.office365.com" : "smtp-mail.outlook.com", port: 587, security: "starttls" as const },
+  auth: (kind === "work" ? "microsoft-work-oauth" : "microsoft-oauth") as "microsoft-oauth" | "microsoft-work-oauth",
 }));
 const addPasswordAccount = vi.fn(async (input: { email: string; displayName: string }) => ({
   id: "pw-1",
@@ -53,7 +53,7 @@ vi.mock("#lib/api", () => ({
     addGoogleAccount: (hint?: string) => addGoogleAccount(hint),
     cancelSignIn: () => cancelSignIn(),
     microsoftSignInAvailable: () => microsoftSignInAvailable(),
-    addMicrosoftAccount: (hint?: string) => addMicrosoftAccount(hint),
+    addMicrosoftAccount: (hint?: string, kind?: "personal" | "work") => addMicrosoftAccount(hint, kind),
     addPasswordAccount: (input: { email: string; displayName: string }) => addPasswordAccount(input),
     discoverMailSettings: (email: string) => discoverMailSettings(email),
   },
@@ -276,13 +276,13 @@ describe("add account: Microsoft personal accounts", () => {
     expect(screen.queryByText(/Google hasn't verified this app/i)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Continue with Microsoft", hidden: true }));
-    expect(addMicrosoftAccount).toHaveBeenCalledWith("ana@outlook.com");
+    expect(addMicrosoftAccount).toHaveBeenCalledWith("ana@outlook.com", "personal");
     await waitFor(() => expect(screen.getByText("Account added!")).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "Go to my inbox", hidden: true }));
     expect(onclose).toHaveBeenCalledWith(true);
   });
 
-  it("selecting Outlook tile shows Microsoft screen without Google unverified warning", async () => {
+  it("selecting Outlook tile shows Personal vs Work or school selector and passes chosen kind", async () => {
     microsoftSignInAvailable.mockResolvedValue(true);
     const user = userEvent.setup();
     render(AddAccountDialog, { onclose: vi.fn() });
@@ -292,7 +292,34 @@ describe("add account: Microsoft personal accounts", () => {
     expect(screen.getByRole("heading", { name: "Connect Outlook / Hotmail", hidden: true })).toBeTruthy();
     expect(screen.queryByText(/Google hasn't verified this app/i)).toBeNull();
     expect(screen.queryByLabelText("Password")).toBeNull();
-    expect(screen.getByRole("button", { name: "Continue with Microsoft", hidden: true })).toBeTruthy();
+
+    const personalRadio = screen.getByRole("radio", { name: /Personal/i, hidden: true }) as HTMLInputElement;
+    const workRadio = screen.getByRole("radio", { name: /Work or school/i, hidden: true }) as HTMLInputElement;
+    expect(personalRadio.checked).toBe(true);
+    expect(workRadio.checked).toBe(false);
+
+    await user.click(workRadio);
+    expect(workRadio.checked).toBe(true);
+    expect(screen.getByText(/Microsoft 365/i)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Continue with Microsoft", hidden: true }));
+    expect(addMicrosoftAccount).toHaveBeenCalledWith(undefined, "work");
+    await waitFor(() => expect(screen.getByText("Account added!")).toBeTruthy());
+  });
+
+  it("locks personal Microsoft domain routed from Other account to personal without showing the selector", async () => {
+    microsoftSignInAvailable.mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(AddAccountDialog, { onclose: vi.fn() });
+    await tick();
+
+    await user.click(screen.getByRole("button", { name: /Other account/i, hidden: true }));
+    await user.type(screen.getByLabelText("Email"), "ana@hotmail.com");
+    await user.tab();
+
+    expect(screen.queryByRole("radiogroup", { hidden: true })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Continue with Microsoft", hidden: true }));
+    expect(addMicrosoftAccount).toHaveBeenCalledWith("ana@hotmail.com", "personal");
   });
 });
 

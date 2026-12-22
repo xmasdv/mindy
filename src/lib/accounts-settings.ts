@@ -17,7 +17,7 @@ export interface AccountEditForm {
 }
 
 export const isOAuth = (account: Pick<Account, "auth">): boolean =>
-  account.auth === "google-oauth" || account.auth === "microsoft-oauth";
+  account.auth === "google-oauth" || account.auth === "microsoft-oauth" || account.auth === "microsoft-work-oauth";
 
 /** "Sign in again" is offered only for a paused OAuth account: its rejected sign-in is renewed, not retried. */
 export const showsSignInAgain = (account: Pick<Account, "id" | "auth">, paused: readonly string[]): boolean =>
@@ -109,6 +109,7 @@ export function needsSmtpTest(account: Account, form: AccountEditForm): boolean 
 export function providerLine(account: Account): string {
   if (account.auth === "google-oauth") return t("account.provider.google");
   if (account.auth === "microsoft-oauth") return t("account.provider.microsoft");
+  if (account.auth === "microsoft-work-oauth") return t("account.provider.microsoftWork");
   return account.imap.host;
 }
 

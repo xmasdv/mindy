@@ -31,11 +31,13 @@ The repository holds:
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Actions secret | Unlocks the private key |
 | `MINDY_UPDATE_PUBLIC_KEY` | Actions variable | Public key embedded in the app; verifies updates |
 | `MINDY_UPDATE_ENDPOINT` | Actions variable | HTTPS URL of `latest.json` |
-| `MINDY_MICROSOFT_CLIENT_ID` | Actions variable (optional) | Public Microsoft Entra client ID for Sign in with Microsoft; unset leaves the button hidden |
+| `MINDY_MICROSOFT_CLIENT_ID` | Actions variable (optional) | Public Microsoft Entra multi-tenant client ID for Sign in with Microsoft (personal Outlook.com/Hotmail/Live and Microsoft 365 work/school accounts); unset leaves the button hidden |
 | `MINDY_GOOGLE_CLIENT_ID` | Actions variable (optional) | Public Google desktop OAuth client ID for Sign in with Google; unset leaves the button hidden |
 | `MINDY_GOOGLE_CLIENT_SECRET` | Actions secret (optional) | Google desktop OAuth client secret paired with `MINDY_GOOGLE_CLIENT_ID`; unset leaves the button hidden |
 
 Setting up the Google Cloud project, the consent screen and Google's verification is described in [GOOGLE_OAUTH.md](GOOGLE_OAUTH.md).
+
+**Microsoft Entra ID app registration (`MINDY_MICROSOFT_CLIENT_ID`):** register a single **multi-tenant** public client application in Microsoft Entra ID choosing *"Accounts in any organizational directory (Any Microsoft Entra ID tenant - Multitenant) and personal Microsoft accounts"*, with **Public client/native (mobile & desktop)** redirect URI `http://localhost` (no port, no trailing slash, and **no client secret** — Mindy uses PKCE), and delegated permissions `IMAP.AccessAsUser.All`, `SMTP.Send`, `offline_access`, `openid`, `profile`, and `email`. Completing optional Microsoft **Publisher verification** (via Microsoft Partner Center / MPN ID) removes the "unverified publisher" consent notice in strict enterprise tenants; without it, sign-in still works but tenant admins may need to approve the app once.
 
 The two updater variables are required for a tag build; the OAuth variables are optional (when unset, GitHub Actions passes an empty string, which Mindy treats as unconfigured so the corresponding sign-in button stays hidden). The workflow overlays `bundle.createUpdaterArtifacts` and the updater plugin configuration at build time (`src-tauri/gen/updater.conf.json`); the checked-in base configuration intentionally has neither. `tauri-action` then uploads the signed installer, its `.sig` file and `latest.json`.
 

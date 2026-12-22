@@ -77,6 +77,17 @@ export async function setConversations(s: PrefsContext, enabled: boolean) {
   }
 }
 
+export async function setListAuthenticityMarker(s: PrefsContext, enabled: boolean) {
+  const before = s.prefs.listAuthenticityMarker;
+  s.prefs.listAuthenticityMarker = enabled;
+  try {
+    await api.setListAuthenticityMarker(enabled);
+  } catch (e) {
+    s.prefs.listAuthenticityMarker = before;
+    toasts.error(t("settings.changeFailed", { reason: userMessage(e) }));
+  }
+}
+
 /** Changes how often one account checks for new mail; the backend restarts its watcher. */
 export async function setCheckInterval(s: PrefsContext, accountId: string, minutes: number | null) {
   const account = s.accounts.find(accountId);

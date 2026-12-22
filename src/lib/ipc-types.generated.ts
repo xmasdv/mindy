@@ -8,7 +8,7 @@ export type FolderRef = { accountId: string, folder: string, uidValidity: number
 export type MessageRef = { accountId: string, folder: string, uidValidity: number, uid: number, };
 export type Security = "tls" | "starttls";
 export type ServerConfig = { host: string, port: number, security: Security, };
-export type AuthMethod = "password" | "google-oauth" | "microsoft-oauth";
+export type AuthMethod = "password" | "google-oauth" | "microsoft-oauth" | "microsoft-work-oauth";
 export type FolderRole = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive" | "all" | "flagged";
 export type SpecialFolders = { trash?: string, junk?: string, drafts?: string, sent?: string, archive?: string, };
 export type SpecialFoldersInfo = { mapping: SpecialFolders, detected: SpecialFolders, };
@@ -62,7 +62,7 @@ export type FolderSnapshot = { count: number, uidValidity: number, maxUid: numbe
 export type FolderStatus = { path: string, unseen: number, total: number, };
 export type Address = { name: string | null, email: string, };
 export type FlagName = "seen" | "flagged" | "answered";
-export type SenderState = { "kind": "verified", domain: string, } | { "kind": "unverified", fromDomain: string | null, } | { "kind": "unknown" };
+export type SenderState = { "kind": "verified", domain: string, } | { "kind": "unverified", fromDomain: string | null, } | { "kind": "via", fromDomain: string, viaDomain: string, } | { "kind": "spoofed", shown: string, actual: string, } | { "kind": "unknown" };
 export type MessageSummary = { uid: number, subject: string, from: Array<Address>, to: Array<Address>, 
 /**
  * RFC 3339 date, when the server reported one.
@@ -271,7 +271,7 @@ html: string,
 /**
  * Plain-text body, used for quoting replies.
  */
-text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, seen: boolean, flagged: boolean, accountId: string, folder: string, uidValidity: number, uid: number, };
+text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, trackersBlocked: number, seen: boolean, flagged: boolean, senderState: SenderState, accountId: string, folder: string, uidValidity: number, uid: number, };
 export type AttachmentRef = { path: string, };
 export type ForwardAttachments = { message: MessageRef, indexes: Array<number>, };
 export type OutgoingMessage = { accountId: string, 

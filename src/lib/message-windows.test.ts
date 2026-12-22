@@ -160,6 +160,7 @@ describe("MessageRow click vs double-click", () => {
         onopenwindow,
         oncontext: vi.fn(),
         ontoggleflag: vi.fn(),
+        ondelete: vi.fn(),
       },
     });
 
@@ -175,6 +176,10 @@ describe("MessageRow click vs double-click", () => {
 
     const star = container.querySelector("button.star") as HTMLElement;
     await fireEvent.dblClick(star);
+    expect(onopenwindow).toHaveBeenCalledTimes(1);
+
+    const del = container.querySelector("button.delete-btn") as HTMLElement;
+    await fireEvent.dblClick(del);
     expect(onopenwindow).toHaveBeenCalledTimes(1);
   });
 });
@@ -199,8 +204,10 @@ describe("MessageWindow reply and forward routing", () => {
       text: "Hello team",
       html: "<p>Hello team</p>",
       remoteImages: "none",
+      trackersBlocked: 0,
       seen: true,
       flagged: false,
+      senderState: { kind: "unknown" },
       attachments: [],
     });
     const openCompose = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
@@ -257,6 +264,7 @@ function makeDetail(overrides: Partial<MessageDetail> = {}): MessageDetail {
     text: "Hello team",
     html: "<p>Hello team</p>",
     remoteImages: "none",
+    trackersBlocked: 0,
     attachments: [],
     seen: true,
     flagged: false,

@@ -43,6 +43,9 @@ export async function init(s: AccountsContext) {
   void startMailEvents(s);
   void api.getNotificationsEnabled().then((enabled) => (s.prefs.notificationsEnabled = enabled), () => {});
   void api.getNotificationSound().then((enabled) => (s.prefs.notificationSound = enabled), () => {});
+  if (typeof api.getListAuthenticityMarker === "function") {
+    void api.getListAuthenticityMarker().then((enabled) => (s.prefs.listAuthenticityMarker = enabled), () => {});
+  }
   if (typeof api.getGeneralSettings === "function") {
     await api.getGeneralSettings().then((g) => { s.prefs.conversations = g.conversations; }, () => {});
   }

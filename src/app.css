@@ -156,6 +156,8 @@
   --selection-strong-muted: var(--text-secondary);
   --selection-strong-dot: var(--data-unread);
   --selection-strong-flag: var(--data-flagged);
+  --selection-strong-danger: var(--status-danger);
+  --selection-strong-danger-bg: var(--status-danger-bg);
   --selection-strong-chip-ring: none;
   --nav-selected-bg: var(--nav-selected);
   --nav-selected-edge: var(--nav-edge);
@@ -236,6 +238,9 @@
     --data-unread: #3cc9c7;
     --data-flagged: #f5b544;
 
+    --selection-strong-danger: var(--status-danger);
+    --selection-strong-danger-bg: var(--status-danger-bg);
+
     --overlay-scrim: rgba(2, 8, 20, 0.6);
     --overlay-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.4);
     --overlay-shadow-modal: 0 2px 6px rgba(0, 0, 0, 0.3), 0 24px 64px rgba(0, 0, 0, 0.55);
@@ -312,6 +317,8 @@
   --selection-strong-muted: #e3edfd;
   --selection-strong-dot: #ffffff;
   --selection-strong-flag: #ffffff;
+  --selection-strong-danger: #ffffff;
+  --selection-strong-danger-bg: #b42318;
   --selection-strong-chip-ring: 0 0 0 1.5px #ffffff;
   --nav-selected-bg: #1a69d6;
   --nav-selected-edge: transparent;
@@ -408,6 +415,8 @@
   --selection-strong-muted: var(--text-secondary);
   --selection-strong-dot: var(--data-unread);
   --selection-strong-flag: var(--data-flagged);
+  --selection-strong-danger: var(--status-danger);
+  --selection-strong-danger-bg: var(--status-danger-bg);
   --nav-selected-bg: #e4e7ec;
   --nav-selected-edge: transparent;
   --nav-selected-text: #181c24;
@@ -493,6 +502,8 @@
   --selection-strong-muted: var(--text-secondary);
   --selection-strong-dot: var(--data-unread);
   --selection-strong-flag: var(--data-flagged);
+  --selection-strong-danger: var(--status-danger);
+  --selection-strong-danger-bg: var(--status-danger-bg);
   --nav-selected-bg: rgba(3, 105, 161, 0.14);
   --nav-selected-edge: transparent;
   --nav-selected-text: #0c4a6e;
@@ -587,6 +598,8 @@
   --selection-strong-muted: var(--text-secondary);
   --selection-strong-dot: var(--data-unread);
   --selection-strong-flag: var(--data-flagged);
+  --selection-strong-danger: var(--status-danger);
+  --selection-strong-danger-bg: var(--status-danger-bg);
   --nav-selected-bg: rgba(56, 189, 248, 0.18);
   --nav-selected-edge: transparent;
   --nav-selected-text: #eef2f7;

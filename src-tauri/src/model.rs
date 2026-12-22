@@ -44,8 +44,21 @@ pub enum AuthMethod {
     Password,
     /// Google OAuth 2.0; the refresh token is stored in the OS credential store.
     GoogleOauth,
-    /// Microsoft OAuth 2.0; the refresh token is stored in the OS credential store.
+    /// Microsoft OAuth 2.0 (personal Outlook.com / Hotmail / Live); the refresh token is stored in the OS credential store.
     MicrosoftOauth,
+    /// Microsoft 365 work or school OAuth 2.0; the refresh token is stored in the OS credential store.
+    MicrosoftWorkOauth,
+}
+
+/// Whether a Microsoft OAuth sign-in targets personal MSA accounts or work/school Microsoft 365 accounts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MicrosoftKind {
+    /// Personal Outlook.com, Hotmail, or Live account (`/consumers`).
+    #[default]
+    Personal,
+    /// Work or school Microsoft 365 account (`/organizations`).
+    Work,
 }
 
 /// An account's settings. This is the only data Mindy persists to disk.
@@ -509,8 +522,12 @@ pub struct MessageDetail {
     pub text: String,
     pub attachments: Vec<AttachmentInfo>,
     pub remote_images: RemoteImages,
+    #[serde(default)]
+    pub trackers_blocked: u32,
     pub seen: bool,
     pub flagged: bool,
+    #[serde(default)]
+    pub sender_state: SenderState,
 }
 
 /// A message to send.
@@ -686,6 +703,27 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&summary).unwrap()["senderVerified"],
             true
+        );
+    }
+
+    #[test]
+    fn summary_serialises_sender_state_camel_case() {
+        let summary = MessageSummary {
+            uid: 1,
+            sender_state: Some(SenderState::Via {
+                from_domain: "example.com".into(),
+                via_domain: "sendgrid.net".into(),
+            }),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&summary).unwrap();
+        assert_eq!(
+            value["senderState"],
+            serde_json::json!({
+                "kind": "via",
+                "fromDomain": "example.com",
+                "viaDomain": "sendgrid.net"
+            })
         );
     }
 

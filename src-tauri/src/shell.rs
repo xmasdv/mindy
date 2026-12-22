@@ -247,12 +247,18 @@ pub fn tray_labels(locale: Locale) -> [&'static str; 3] {
     }
 }
 
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub keep_in_tray: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub conversations: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub list_authenticity_marker: bool,
 }
 
 impl Default for Settings {
@@ -260,16 +266,19 @@ impl Default for Settings {
         Self {
             keep_in_tray: true,
             conversations: false,
+            list_authenticity_marker: true,
         }
     }
 }
 
-/// Live general settings persisted to `general.json` (`keep_in_tray`, `conversations`).
+/// Live general settings persisted to `general.json` (`keep_in_tray`, `conversations`,
+/// `list_authenticity_marker`).
 pub struct GeneralSettings {
     path: PathBuf,
     write_lock: Mutex<()>,
     keep_in_tray: AtomicBool,
     conversations: AtomicBool,
+    list_authenticity_marker: AtomicBool,
 }
 
 impl GeneralSettings {
@@ -292,6 +301,7 @@ impl GeneralSettings {
             write_lock: Mutex::new(()),
             keep_in_tray: AtomicBool::new(settings.keep_in_tray),
             conversations: AtomicBool::new(settings.conversations),
+            list_authenticity_marker: AtomicBool::new(settings.list_authenticity_marker),
         }
     }
 
@@ -303,6 +313,10 @@ impl GeneralSettings {
         self.conversations.load(Ordering::Relaxed)
     }
 
+    pub fn list_authenticity_marker(&self) -> bool {
+        self.list_authenticity_marker.load(Ordering::Relaxed)
+    }
+
     fn persist(&self, next: Settings) -> AppResult<()> {
         let json =
             serde_json::to_vec_pretty(&next).map_err(|e| AppError::Storage(e.to_string()))?;
@@ -311,6 +325,8 @@ impl GeneralSettings {
             .store(next.keep_in_tray, Ordering::Relaxed);
         self.conversations
             .store(next.conversations, Ordering::Relaxed);
+        self.list_authenticity_marker
+            .store(next.list_authenticity_marker, Ordering::Relaxed);
         Ok(())
     }
 
@@ -320,6 +336,7 @@ impl GeneralSettings {
         self.persist(Settings {
             keep_in_tray: keep,
             conversations: self.conversations(),
+            list_authenticity_marker: self.list_authenticity_marker(),
         })
     }
 
@@ -329,6 +346,17 @@ impl GeneralSettings {
         self.persist(Settings {
             keep_in_tray: self.keep_in_tray(),
             conversations: enabled,
+            list_authenticity_marker: self.list_authenticity_marker(),
+        })
+    }
+
+    /// Saves the Inbox unverified-sender list marker preference; the live value changes once written.
+    pub fn set_list_authenticity_marker(&self, enabled: bool) -> AppResult<()> {
+        let _guard = crate::state::lock(&self.write_lock);
+        self.persist(Settings {
+            keep_in_tray: self.keep_in_tray(),
+            conversations: self.conversations(),
+            list_authenticity_marker: enabled,
         })
     }
 }
@@ -689,6 +717,18 @@ mod tests {
         assert!(GeneralSettings::new(&dir.0).conversations());
         settings.set_conversations(false).unwrap();
         assert!(!GeneralSettings::new(&dir.0).conversations());
+    }
+
+    #[test]
+    fn list_authenticity_marker_defaults_on_and_round_trips() {
+        let dir = TempDir::new();
+        let settings = GeneralSettings::new(&dir.0);
+        assert!(settings.list_authenticity_marker());
+        settings.set_list_authenticity_marker(false).unwrap();
+        assert!(!settings.list_authenticity_marker());
+        assert!(!GeneralSettings::new(&dir.0).list_authenticity_marker());
+        settings.set_list_authenticity_marker(true).unwrap();
+        assert!(GeneralSettings::new(&dir.0).list_authenticity_marker());
     }
 
     #[test]

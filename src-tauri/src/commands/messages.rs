@@ -365,8 +365,10 @@ pub async fn get_message(
         Vec::new()
     });
     let mut detail = imap::parse_message(&raw, &message, allow, &honored, in_junk)?;
+    let displayed = detail.from.first().map(|a| a.email.as_str());
     detail.seen = seen;
     detail.flagged = flagged;
+    detail.sender_state = check.for_displayed(displayed).state();
     // Reading marks the message seen on the server; the index mirrors that.
     note_index(&message.account_id, cache.opened(&message));
     Ok(detail)
@@ -950,5 +952,33 @@ mod tests {
         assert_eq!(json["uidValidity"], 1);
         assert_eq!(json["uid"], 7);
         assert_eq!(json["folder"], "INBOX");
+        assert_eq!(
+            json["senderState"],
+            serde_json::json!({ "kind": "unknown" })
+        );
+    }
+
+    #[test]
+    fn detail_sender_state_tracks_sender_check_and_suppresses_junk() {
+        use crate::trusted::SenderState;
+        let raw = b"Authentication-Results: mx.example.com; dmarc=pass header.from=example.com\r\nFrom: Ana <ana@example.com>\r\nSubject: hi\r\n\r\nhello";
+        let at = r("INBOX", 1, 9);
+        let mut inbox = imap::parse_message(raw, &at, false, &[], false).unwrap();
+        let displayed = inbox.from.first().map(|a| a.email.as_str());
+        inbox.sender_state = SenderCheck::from_headers(raw, false, Some("mx.example.com"))
+            .for_displayed(displayed)
+            .state();
+        assert_eq!(
+            inbox.sender_state,
+            SenderState::Verified {
+                domain: "example.com".into()
+            }
+        );
+        let mut junk = imap::parse_message(raw, &r("Junk", 1, 9), false, &[], true).unwrap();
+        let junk_displayed = junk.from.first().map(|a| a.email.as_str());
+        junk.sender_state = SenderCheck::from_headers(raw, true, Some("mx.example.com"))
+            .for_displayed(junk_displayed)
+            .state();
+        assert_eq!(junk.sender_state, SenderState::Unknown);
     }
 }

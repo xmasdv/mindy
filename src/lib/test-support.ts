@@ -37,7 +37,7 @@ export const keysOf = (rows: ListRow[]) => rows.map((m) => m.id);
 export function detailOf(r: MessageRef, extra: Partial<MessageDetail> = {}): MessageDetail {
   return {
     ...r, subject: "s", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null,
-    references: [], html: "", text: "", attachments: [], remoteImages: "none", ...extra,
+    references: [], html: "", text: "", attachments: [], remoteImages: "none", trackersBlocked: 0, seen: true, flagged: false, senderState: { kind: "unknown" }, ...extra,
   } as unknown as MessageDetail;
 }
 
@@ -71,6 +71,7 @@ export function resetStore(mail: import("./store.svelte").MailStore) {
   mail.list.conversationCursor = null;
   mail.list.conversationMode = false;
   mail.prefs.conversations = false;
+  mail.prefs.listAuthenticityMarker = true;
   mail.list.emptyPage = null;
   mail.list.unifiedFailures = [];
   mail.list.unifiedAccounts.clear();
