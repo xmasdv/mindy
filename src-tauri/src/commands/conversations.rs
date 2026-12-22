@@ -329,7 +329,7 @@ pub async fn conversation_action(
                         )
                         .await
                         .map_err(AppError::from)?;
-                        Ok(Some((archive.path, copy_uid)))
+                        Ok(Some((archive.path.clone(), copy_uid)))
                     })
                 })
                 .await?;
