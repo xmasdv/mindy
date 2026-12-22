@@ -12,7 +12,7 @@ Mindy's code already implements the flow: OAuth 2.0 with PKCE over a loopback re
 |---|---|---|
 | A domain you control, with DNS access | Google verifies the "top private domain" of the homepage and privacy policy in Search Console. A shared `*.github.io` is not accepted | `mindy.email` (owned by the maintainer, DNS on Cloudflare) |
 | Public homepage | Brand verification | `https://mindy.email/` (from `site/index.html`) |
-| Public privacy policy, on the same domain | Brand and scope verification | `https://mindy.email/privacy.html` (from `site/privacy.html`). Do not change the URL after approval |
+| Public privacy policy, on the same domain | Brand and scope verification | `https://mindy.email/privacy` (from `site/privacy.html`). Do not change the URL after approval |
 | App logo, 120×120 PNG | Consent screen | From `docs/brand/` |
 | A support email you read | Consent screen and Google's review emails | The maintainer's address |
 
@@ -44,7 +44,7 @@ Add `mindy.email` as a **Domain** property in Search Console and verify it with 
      - Support email: your address.
      - Logo: the 120×120 PNG.
      - Home page: `https://mindy.email/`.
-     - Privacy policy: `https://mindy.email/privacy.html`.
+     - Privacy policy: `https://mindy.email/privacy`.
      - Authorized domains: `mindy.email` (keep `becominds.com` too).
      - Changing the home page or privacy URL of a verified app sends branding back to verification: save, then **Submit for verification**, and reply to Google's review thread saying the site moved to `mindy.email`.
      - Developer contact: your address.

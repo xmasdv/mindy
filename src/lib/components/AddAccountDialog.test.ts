@@ -166,7 +166,7 @@ describe("add account: Gmail explainer, disclosure, error and success states", (
     expect(screen.getByText(/Mindy has no servers:/i)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Privacy policy", hidden: true }));
-    expect(openExternal).toHaveBeenCalledWith("https://mindy.email/privacy.html");
+    expect(openExternal).toHaveBeenCalledWith("https://mindy.email/privacy");
 
     await user.click(screen.getByRole("button", { name: "View code on GitHub", hidden: true }));
     expect(openExternal).toHaveBeenCalledWith("https://github.com/xmasdv/mindy");
@@ -176,7 +176,7 @@ describe("add account: Gmail explainer, disclosure, error and success states", (
     expect(writeText).toHaveBeenCalledTimes(1);
     const copied = writeText.mock.calls[0][0];
     expect(copied).toContain("https://github.com/xmasdv/mindy");
-    expect(copied).toContain("https://mindy.email/privacy.html");
+    expect(copied).toContain("https://mindy.email/privacy");
     expect(copied).not.toContain("@");
     expect(await screen.findByText("Copied")).toBeTruthy();
   });

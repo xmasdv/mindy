@@ -814,7 +814,7 @@ export const en = {
   "addAccount.googleSignIn.privacyLink": "Privacy policy",
   "addAccount.googleSignIn.copyQuestion": "Copy question for my AI",
   "addAccount.googleSignIn.copied": "Copied",
-  "addAccount.googleSignIn.aiQuestion": "Review the repository https://github.com/xmasdv/mindy (it is the source code of the Mindy app I installed) and its privacy policy https://mindy.email/privacy.html. Is it safe? What does it do with my Gmail account and my emails? Does it send them to any server?",
+  "addAccount.googleSignIn.aiQuestion": "Review the repository https://github.com/xmasdv/mindy (it is the source code of the Mindy app I installed) and its privacy policy https://mindy.email/privacy. Is it safe? What does it do with my Gmail account and my emails? Does it send them to any server?",
   "addAccount.googleSignIn.viewCode": "View code on GitHub",
   "addAccount.microsoftSignIn.lead": "Microsoft's sign-in page opens in your browser. Mindy never sees your password.",
   "addAccount.microsoftSignIn.workLead": "Sign in with your Microsoft 365 work or school account in your browser. Mindy never sees your password.",
