@@ -31,7 +31,7 @@
     'note.win': `Windows puede decir «Windows protegió tu PC». Pulsa <strong>Más información</strong> y luego <strong>Ejecutar de todas formas</strong>. Pasa porque el instalador todavía no está firmado.`,
     'note.mac': `macOS pregunta una sola vez. Abre <strong>Ajustes del Sistema → Privacidad y seguridad</strong> y pulsa <strong>Abrir de todas formas</strong>.`,
     'note.linux': `Mindy guarda tus contraseñas en un llavero como GNOME Keyring o KWallet, así que una de esas apps debe estar en ejecución.`,
-    'note.google': `Al iniciar sesión con Google, puede aparecer el aviso «Google no verificó esta app» hasta que Google termine su revisión. Pulsa <strong>Configuración avanzada</strong> y luego <strong>Ir a Mindy</strong>.`,
+    'note.google': `<strong>Gmail:</strong> Se abre la página de Google para que inicies sesión. Mindy nunca ve tu contraseña. Google te va a mostrar un aviso mientras termina de revisar Mindy. Cuando veas «Google no verificó esta app»: pulsa <strong>Configuración avanzada</strong>, luego <strong>Ir a Mindy (no es seguro)</strong> y acepta el permiso para tus correos.`,
     'note.after': `Después de instalarlo, Mindy busca actualizaciones y te pregunta antes de instalarlas.`,
     'dl.others': `Otros sistemas`,
     'alt.hero': `La ventana principal de Mindy: la barra lateral muestra Todas las bandejas y dos cuentas con sus carpetas. La lista de mensajes del centro muestra correos de ambas cuentas, y el lector de la derecha muestra un mensaje abierto con las imágenes remotas bloqueadas.`,
