@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Undo move, archive, junk and delete (<kbd>Ctrl</kbd>+<kbd>Z</kbd>):** after moving, archiving, marking as spam or moving messages to Trash on servers that report `COPYUID` / `APPENDUID` (UIDPLUS), the confirmation toast offers **Undo**, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> (<kbd>Cmd</kbd>+<kbd>Z</kbd> on macOS) undoes the last session action without interfering with text editing. Multi-select actions undo in a single step, including cross-account moves. History is kept in memory only (up to 10 actions per session, cleared when an account is removed), verifies folder `UIDVALIDITY` and message existence before moving anything back, skips messages already moved elsewhere, and never offers undo for permanent deletes.
+
 ## [1.5.0] - 2026-12-18
 
 ### Added
