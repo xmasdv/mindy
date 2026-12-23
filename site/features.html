@@ -41,6 +41,7 @@
         <a href="#tour" data-i18n="ft.jump.tour">Video tour</a>
         <a href="#accounts" data-i18n="ft.jump.b1">All accounts</a>
         <a href="#organize" data-i18n="ft.jump.b2">Organize</a>
+        <a href="#automate" data-i18n="ft.jump.b8">Rules &amp; signatures</a>
         <a href="#read" data-i18n="ft.jump.b3">Read</a>
         <a href="#write" data-i18n="ft.jump.b4">Write &amp; reply</a>
         <a href="#find" data-i18n="ft.jump.b5">Find</a>
@@ -52,15 +53,14 @@
 
   <section class="ft-tour" id="tour" aria-labelledby="tour-title">
     <div class="wrap">
-      <h2 id="tour-title" data-i18n="ft.tour.h2">A 48-second tour</h2>
+      <h2 id="tour-title" data-i18n="ft.tour.h2">See Mindy in action</h2>
       <p class="lede" data-i18n="ft.tour.lede">See how Mindy brings your accounts together, keeps trackers out, and saves you from mistakes.</p>
       <div class="video-frame">
-        <video controls playsinline preload="metadata" poster="video/mindy-tour-poster.png" width="1280" height="720" aria-label="Mindy product tour video" data-i18n-aria-label="ft.tour.aria">
+        <video controls playsinline preload="metadata" poster="video/mindy-tour-poster-en.png" data-poster="video/mindy-tour-poster" width="1280" height="720" aria-label="Mindy product tour video" data-i18n-aria-label="ft.tour.aria">
           <source src="video/mindy-tour.mp4" type="video/mp4">
           <p data-i18n="ft.tour.fallback">Your browser cannot play this video. You can <a href="video/mindy-tour.mp4">download the tour video</a> directly.</p>
         </video>
       </div>
-      <p class="video-cap" data-i18n="ft.tour.cap">Hosted right here on mindy.email — no YouTube, no cookies, and no tracking.</p>
     </div>
   </section>
 
@@ -82,8 +82,8 @@
       </div>
       <div class="feat-row flip">
         <div class="copy">
-          <h3 data-i18n="ft.b1.c2.h3">Favorites, folders, and moving across accounts</h3>
-          <p data-i18n="ft.b1.c2.p">Jump straight to built-in Favorites (All inboxes, Unread, Flagged), collapse the sidebar when you want more room, or move mail between folders — even from one account to another.</p>
+          <h3 data-i18n="ft.b1.c2.h3">Favorites, folders, and collapsible sidebar</h3>
+          <p data-i18n="ft.b1.c2.p">Jump straight to built-in Favorites (All inboxes, Unread, Flagged), browse each account's folders, or collapse the sidebar when you want more room.</p>
         </div>
         <figure class="frame">
           <picture data-shot="features/folders">
@@ -135,15 +135,46 @@
           </picture>
         </figure>
       </div>
-      <div class="feat-row flip">
+    </div>
+  </section>
+
+  <section class="ft-block" id="automate" aria-labelledby="b8-title">
+    <div class="wrap">
+      <h2 id="b8-title" data-i18n="ft.b8.h2">Rules, signatures &amp; cross-account moves</h2>
+      <p class="lede" data-i18n="ft.b8.lede">Automate how incoming mail is sorted, customize your signatures per account, and move messages across accounts.</p>
+      <div class="feat-row">
         <div class="copy">
-          <h3 data-i18n="ft.b2.c4.h3">Automatic rules while Mindy is open</h3>
-          <p data-i18n="ft.b2.c4.p">Sort newsletters, receipts, or important senders into folders automatically as new mail arrives while Mindy is open.</p>
+          <h3 data-i18n="ft.b8.c1.h3">Create automatic rules</h3>
+          <p data-i18n="ft.b8.c1.p">Set up rules by sender, recipient, or subject to move, flag, or mark incoming messages as read automatically. Rules run while Mindy is open.</p>
         </div>
         <figure class="frame">
-          <picture data-shot="features/rules">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/rules-en-dark.png">
-            <img src="shots/features/rules-en-light.png" width="1400" height="1004" loading="lazy" alt="Mindy message rules settings showing automatic folder and organization rules." data-i18n-alt="ft.b2.c4.alt">
+          <picture data-shot="features/rule-create">
+            <source media="(prefers-color-scheme: dark)" srcset="shots/features/rule-create-en-dark.png">
+            <img src="shots/features/rule-create-en-light.png" width="1400" height="1000" loading="lazy" alt="Mindy Settings showing the Create new rule form filled in with rule name, conditions, and actions." data-i18n-alt="ft.b8.c1.alt">
+          </picture>
+        </figure>
+      </div>
+      <div class="feat-row flip">
+        <div class="copy">
+          <h3 data-i18n="ft.b8.c2.h3">Create custom signatures</h3>
+          <p data-i18n="ft.b8.c2.p">Build formatted signatures for each account, choose separate defaults for new messages and replies, and optimize embedded images.</p>
+        </div>
+        <figure class="frame">
+          <picture data-shot="features/signatures">
+            <source media="(prefers-color-scheme: dark)" srcset="shots/features/signatures-en-dark.png">
+            <img src="shots/features/signatures-en-light.png" width="1400" height="1000" loading="lazy" alt="Mindy Settings under Composing showing custom signatures, default signature selectors for new messages and replies, and sender identities." data-i18n-alt="ft.b8.c2.alt">
+          </picture>
+        </figure>
+      </div>
+      <div class="feat-row">
+        <div class="copy">
+          <h3 data-i18n="ft.b8.c3.h3">Move emails between accounts</h3>
+          <p data-i18n="ft.b8.c3.p">Move any message from one email account straight into a folder on another account — from the right-click menu or by dragging it there.</p>
+        </div>
+        <figure class="frame">
+          <picture data-shot="features/cross-move">
+            <source media="(prefers-color-scheme: dark)" srcset="shots/features/cross-move-en-dark.png">
+            <img src="shots/features/cross-move-en-light.png" width="1400" height="1120" loading="lazy" alt="Unified inbox right-click Move to menu showing folders across two different email accounts." data-i18n-alt="ft.b8.c3.alt">
           </picture>
         </figure>
       </div>

@@ -214,7 +214,6 @@ footer a { color: var(--nav-text); }
 .ft-tour { border-top: 1px solid var(--border-subtle); padding: 56px 0 64px; }
 .video-frame { border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--canvas-inverse); overflow: hidden; box-shadow: var(--overlay-shadow-modal); aspect-ratio: 16 / 9; }
 .video-frame video { display: block; width: 100%; height: 100%; object-fit: cover; }
-.video-cap { margin: var(--space-3) 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
 
 .ft-block { border-top: 1px solid var(--border-subtle); }
 .ft-block .lede { margin-bottom: var(--space-8); }

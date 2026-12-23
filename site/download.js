@@ -173,24 +173,24 @@
     'ft.jump.tour': `Video`,
     'ft.jump.b1': `Todas tus cuentas`,
     'ft.jump.b2': `Organizar`,
+    'ft.jump.b8': `Reglas y firmas`,
     'ft.jump.b3': `Leer`,
     'ft.jump.b4': `Escribir`,
     'ft.jump.b5': `Buscar`,
     'ft.jump.b6': `Privacidad`,
     'ft.jump.b7': `A tu manera`,
-    'ft.tour.h2': `Un recorrido de 48 segundos`,
+    'ft.tour.h2': `Mira a Mindy en acción`,
     'ft.tour.lede': `Mira cómo Mindy reúne tus cuentas, bloquea rastreadores y te protege de errores.`,
     'ft.tour.aria': `Video de recorrido por Mindy`,
     'ft.tour.fallback': `Tu navegador no puede reproducir este video. Puedes <a href="video/mindy-tour.mp4">descargar el video del recorrido</a> directamente.`,
-    'ft.tour.cap': `Alojado aquí mismo en mindy.email: sin YouTube, sin cookies y sin rastreo.`,
     'ft.b1.h2': `Todas tus cuentas juntas`,
     'ft.b1.lede': `Tu Gmail personal, Outlook, iCloud, Yahoo, Microsoft 365 del trabajo o tu propio dominio, lado a lado en una sola ventana.`,
     'ft.b1.c1.alt': `Lista de mensajes de la bandeja unificada mostrando una pequeña etiqueta de color junto a cada correo.`,
     'ft.b1.c1.h3': `Etiqueta de cuenta en cada correo`,
     'ft.b1.c1.p': `En Todas las bandejas, cada mensaje muestra una pequeña etiqueta de color para saber al instante a qué cuenta llegó.`,
     'ft.b1.c2.alt': `Barra lateral de Mindy con vistas rápidas de Favoritos (Todas las bandejas, No leídos, Destacados), botón para contraerla y carpetas de cuentas.`,
-    'ft.b1.c2.h3': `Favoritos, carpetas y mover entre cuentas`,
-    'ft.b1.c2.p': `Entra directo a Favoritos (Todas las bandejas, No leídos, Destacados), contrae la barra lateral cuando quieras más espacio o mueve correos entre carpetas, incluso de una cuenta a otra.`,
+    'ft.b1.c2.h3': `Favoritos, carpetas y barra lateral`,
+    'ft.b1.c2.p': `Entra directo a Favoritos (Todas las bandejas, No leídos, Destacados), recorre las carpetas de cada cuenta o contrae la barra lateral cuando quieras más espacio.`,
     'ft.b2.h2': `Organiza en segundos`,
     'ft.b2.lede': `Limpia tu bandeja rápido y sin miedo a hacer clic donde no debías.`,
     'ft.b2.c1.alt': `Lista de mensajes con varios correos seleccionados, filtros rápidos (Todos, No leídos, Destacados) y botones de acción en lote.`,
@@ -202,9 +202,17 @@
     'ft.b2.c3.alt': `Barra de aviso en la parte inferior de Mindy con el botón Deshacer después de mover o eliminar un mensaje.`,
     'ft.b2.c3.h3': `Deshaz cualquier movimiento o eliminación`,
     'ft.b2.c3.p': `¿Moviste o borraste el correo equivocado? Pulsa Deshacer en el aviso o presiona {undo} para recuperarlo al instante.`,
-    'ft.b2.c4.alt': `Configuración de reglas de mensajes en Mindy mostrando reglas automáticas para organizar carpetas.`,
-    'ft.b2.c4.h3': `Reglas automáticas mientras Mindy está abierta`,
-    'ft.b2.c4.p': `Ordena boletines, recibos o remitentes importantes en carpetas automáticamente cuando llega correo nuevo mientras Mindy está abierta.`,
+    'ft.b8.h2': `Reglas, firmas y mover entre cuentas`,
+    'ft.b8.lede': `Automatiza cómo se ordena tu correo entrante, personaliza tus firmas por cuenta y mueve mensajes entre cuentas.`,
+    'ft.b8.c1.alt': `Configuración de Mindy mostrando el formulario para crear una regla nueva con nombre, condiciones y acciones.`,
+    'ft.b8.c1.h3': `Crea reglas automáticas`,
+    'ft.b8.c1.p': `Crea reglas por remitente, destinatario o asunto para mover, destacar o marcar como leídos los mensajes nuevos de forma automática. Las reglas se ejecutan mientras Mindy está abierta.`,
+    'ft.b8.c2.alt': `Configuración de Mindy en Redacción mostrando firmas personalizadas, selectores de firma predeterminada para mensajes nuevos y respuestas, e identidades de remitente.`,
+    'ft.b8.c2.h3': `Crea firmas personalizadas`,
+    'ft.b8.c2.p': `Diseña firmas con formato para cada cuenta, elige firmas distintas por defecto para mensajes nuevos y respuestas, y optimiza las imágenes incluidas.`,
+    'ft.b8.c3.alt': `Menú contextual Mover a en la bandeja unificada mostrando carpetas de dos cuentas de correo distintas.`,
+    'ft.b8.c3.h3': `Mueve correos entre cuentas`,
+    'ft.b8.c3.p': `Mueve cualquier mensaje de una cuenta de correo directo a una carpeta de otra cuenta, desde el menú de clic derecho o arrastrándolo.`,
     'ft.b3.h2': `Lee con comodidad`,
     'ft.b3.lede': `Conversaciones claras, una ventana aparte cuando la necesitas y formas simples de guardar o imprimir.`,
     'ft.b3.c1.alt': `Lector de mensajes mostrando una conversación agrupada con varias respuestas.`,
@@ -296,6 +304,9 @@
       var src = pic.querySelector('source');
       if (img) img.setAttribute('src', base + 'light.png');
       if (src) src.setAttribute('srcset', base + 'dark.png');
+    });
+    [].forEach.call(document.querySelectorAll('video[data-poster]'), function (vid) {
+      vid.setAttribute('poster', vid.getAttribute('data-poster') + '-' + lang + '.png');
     });
   }
 
