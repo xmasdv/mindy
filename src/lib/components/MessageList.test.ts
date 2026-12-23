@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api";
@@ -231,5 +231,14 @@ describe("unified empty state with account failures", () => {
     expect(container.querySelector(".banner.warn")).toBeNull();
     expect(container.querySelector(".state.error")).toBeNull();
     expect(screen.getByText(/Reconnecting to mail\.example\.com shortly\./)).toBeTruthy();
+  });
+
+  it("rows have no .more-btn and right-clicking a row opens the context menu", async () => {
+    const { container } = render(MessageList);
+    expect(container.querySelector(".more-btn")).toBeNull();
+    const [first] = screen.getAllByRole("row");
+    await fireEvent.contextMenu(first, { clientX: 80, clientY: 90 });
+    expect(mail.ui.menu).toEqual({ at: { x: 80, y: 90 }, rows: [mail.list.messages[0].id] });
+    expect(await screen.findByRole("menu")).toBeTruthy();
   });
 });
