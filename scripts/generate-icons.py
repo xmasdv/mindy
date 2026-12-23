@@ -134,6 +134,7 @@ def main():
     for name, n in {
         "icon.png": 512, "128x128@2x.png": 256, "128x128.png": 128,
         "64x64.png": 64, "32x32.png": 32, "StoreLogo.png": 50,
+        "notification-light.png": 96, "notification-dark.png": 96,
         **{f"Square{k}x{k}Logo.png": k for k in (30, 44, 71, 89, 107, 142, 150, 284, 310)},
     }.items():
         get(n).save(OUT / name)
