@@ -1420,7 +1420,7 @@ export const es = {
 
   // Conversations
   "conversation.settingLabel": "Agrupar mensajes en conversaciones",
-  "conversation.settingHint": "Muestra las respuestas juntas como un solo hilo en la lista de la carpeta.",
+  "conversation.settingHint": "Agrupa las respuestas en un solo hilo dentro de cada carpeta de una cuenta. Las vistas unificadas y los resultados de búsqueda no se agrupan.",
   "conversation.count": {
     one: "{count} mensaje",
     other: "{count} mensajes",

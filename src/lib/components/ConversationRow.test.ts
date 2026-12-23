@@ -27,6 +27,8 @@ function makeRow(overrides: Partial<ConversationRow> = {}): ListRow {
       },
       count: 3,
       unread: false,
+      to: [],
+      hasAttachments: false,
       members: [ref("acc", "INBOX", 42, 1), ref("acc", "INBOX", 41, 1), ref("acc", "INBOX", 40, 1)],
       complete: true,
       ...overrides,
@@ -190,5 +192,16 @@ describe("ConversationRow", () => {
     expect(ontoggleflag).not.toHaveBeenCalled();
     expect(ondelete).not.toHaveBeenCalled();
     expect(onopenwindow).not.toHaveBeenCalled();
+  });
+
+  it("displays recipients instead of (no recipients) when showRecipients is true", () => {
+    const { container } = render(ConversationRowComponent, {
+      props: {
+        ...baseProps,
+        showRecipients: true,
+        message: makeRow({ to: [{ name: "Ada Lovelace", email: "ada@example.com" }] }),
+      },
+    });
+    expect(container.querySelector(".from")?.textContent).toBe("To: Ada Lovelace");
   });
 });

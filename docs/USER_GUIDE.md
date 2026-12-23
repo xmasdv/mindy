@@ -84,7 +84,7 @@ While Mindy runs, it keeps one extra connection per account (IMAP IDLE) to learn
 
 Optional conversation grouping is **off by default**. Turn it on in **Settings → Reading → Group messages into conversations**.
 
-- **Grouping:** on Gmail, Mindy groups messages by `X-GM-THRID`; on other IMAP servers, it groups by `References` and `In-Reply-To` headers (never by subject).
+- **Grouping:** on Gmail, Mindy groups messages by `X-GM-THRID`; on other IMAP servers, it groups by `References` and `In-Reply-To` headers (never by subject). Grouping applies inside a single folder of one account; unified views (**All inboxes**, **Unread**, **Flagged**) and search results stay ungrouped.
 - **List and reader:** each thread shows a message-count badge in the list and includes Sent replies. In the reader, the newest message opens expanded while earlier messages and Sent replies stay collapsed and are downloaded only when you expand them.
 - **Folder-scoped actions:** triage actions (read/unread, flag, move, archive, spam, delete) apply to all messages of that conversation in the current folder, and Mindy shows the exact count in the confirmation/action copy.
 
