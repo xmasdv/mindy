@@ -22,15 +22,22 @@
     };
     // Defense-in-depth: never let an external or non-app <a href> click navigate a Mindy window.
     const blockExternalLink = (event: MouseEvent) => {
-      const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      const target = event.target;
+      const el = target instanceof Element ? target : (target as Node | null)?.parentElement ?? null;
+      const anchor = el?.closest("a[href]") as HTMLAnchorElement | null;
       if (!anchor) return;
       const rawHref = (anchor.getAttribute("href") ?? "").trim();
       if (!rawHref || rawHref.startsWith("#")) return;
       try {
         const resolved = new URL(rawHref, window.location.href);
+        const loc = window.location;
         if (
           (resolved.protocol === "http:" || resolved.protocol === "https:" || resolved.protocol === "tauri:") &&
-          resolved.origin === window.location.origin
+          resolved.protocol === loc.protocol &&
+          resolved.hostname === loc.hostname &&
+          resolved.port === loc.port &&
+          !resolved.username &&
+          !resolved.password
         ) {
           return;
         }

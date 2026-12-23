@@ -177,6 +177,10 @@ describe("RawSignatureBlock", () => {
     const auxClickEvent = new MouseEvent("auxclick", { bubbles: true, cancelable: true });
     span.dispatchEvent(auxClickEvent);
     expect(auxClickEvent.defaultPrevented).toBe(true);
+
+    const textClickEvent = new MouseEvent("click", { bubbles: true, cancelable: true });
+    span.firstChild!.dispatchEvent(textClickEvent);
+    expect(textClickEvent.defaultPrevented).toBe(true);
     ed.destroy();
   });
 

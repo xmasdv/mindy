@@ -262,7 +262,9 @@
     editor = ed;
     onready?.(ed);
     const blockLinkNavigation = (event: MouseEvent) => {
-      if ((event.target as Element | null)?.closest?.("a")) {
+      const target = event.target;
+      const el = target instanceof Element ? target : (target as Node | null)?.parentElement ?? null;
+      if (el?.closest("a")) {
         event.preventDefault();
       }
     };

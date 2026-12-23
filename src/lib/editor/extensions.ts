@@ -99,7 +99,9 @@ export const RawSignatureBlock = Node.create<RawSignatureBlockOptions>({
       const refresh = () => render(current);
       this.storage.refreshers.add(refresh);
       const blockLinkNavigation = (event: MouseEvent) => {
-        if ((event.target as Element | null)?.closest?.("a")) {
+        const target = event.target;
+        const el = target instanceof Element ? target : target instanceof globalThis.Node ? target.parentElement : null;
+        if (el?.closest("a")) {
           event.preventDefault();
         }
       };

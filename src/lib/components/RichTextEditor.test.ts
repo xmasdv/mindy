@@ -357,6 +357,10 @@ describe("RichTextEditor image paste and resize", () => {
     sigLink.dispatchEvent(sigClick);
     expect(sigClick.defaultPrevented).toBe(true);
 
+    const sigTextClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    sigLink.firstChild!.dispatchEvent(sigTextClick);
+    expect(sigTextClick.defaultPrevented).toBe(true);
+
     const proseLink = container.querySelector<HTMLAnchorElement>('[role="textbox"] p a')!;
     expect(proseLink).not.toBeNull();
     const proseClick = new MouseEvent("click", { bubbles: true, cancelable: true });
