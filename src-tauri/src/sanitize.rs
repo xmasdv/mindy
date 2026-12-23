@@ -1182,7 +1182,7 @@ mod tests {
             "-moz-binding: url(x)",
             "position: fixed",
             "position: absolute",
-            "display: flex",
+            "display: grid",
             "display: -webkit-box",
             "height: 100vh",
             "width: 100vw",
@@ -1580,5 +1580,37 @@ mod tests {
             !dropped_long.contains("data-mindy-signature"),
             "{dropped_long}"
         );
+    }
+
+    #[test]
+    fn signature_keeps_flex_layout_and_object_fit_while_stripping_unsafe_css() {
+        let html = concat!(
+            r#"<table><tr><td>"#,
+            r#"<div style="display: flex; gap: 8px; align-items: center; background: linear-gradient(red, blue)">"#,
+            r#"<img src="https://ok.example/avatar.png" style="width: 48px; height: 48px; border-radius: 50%; object-fit: cover; background: url(https://evil.example/bg.png)">"#,
+            r#"<span>Ana</span>"#,
+            r#"</div>"#,
+            r#"</td></tr></table>"#,
+        );
+        let out = sanitize_signature_html(html);
+        assert!(out.contains("display: flex"), "{out}");
+        assert!(out.contains("gap: 8px"), "{out}");
+        assert!(out.contains("align-items: center"), "{out}");
+        assert!(out.contains("object-fit: cover"), "{out}");
+        assert!(out.contains("border-radius: 50%"), "{out}");
+        assert!(!out.contains("linear-gradient"), "{out}");
+        assert!(!out.contains("url("), "{out}");
+        assert!(!out.contains("evil.example"), "{out}");
+    }
+
+    #[test]
+    fn tracker_detection_still_catches_tiny_and_hidden_images_inside_flex_containers() {
+        let tiny_in_flex = r#"<div style="display: flex; gap: 8px"><img src="https://cdn.example/p.gif" width="1" height="1" style="object-fit: none"></div>"#;
+        let hidden_flex_parent = r#"<div style="display: none"><div style="display: flex"><img src="https://cdn.example/p.gif" width="40" height="40" style="object-fit: cover"></div></div>"#;
+        for html in [tiny_in_flex, hidden_flex_parent] {
+            let shown = sanitize_html_with(html, true);
+            assert_eq!(shown.trackers, 1, "{html}");
+            assert!(!shown.html.contains("cdn.example"), "{}", shown.html);
+        }
     }
 }

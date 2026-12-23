@@ -975,6 +975,9 @@ export const es = {
   "signatures.mode.html": "HTML",
   "signatures.mode.htmlOnlyHint": "Esta firma usa formato HTML o imágenes remotas y se edita como HTML.",
   "signatures.htmlPlaceholder": "Pega o escribe HTML…",
+  "signatures.htmlTools": "Herramientas HTML",
+  "signatures.insertImage": "Insertar imagen desde archivo",
+  "signatures.replaceImage": "Reemplazar desde archivo",
 
   // Privacy settings
   "privacy.logosDeleted": "Logos guardados borrados",

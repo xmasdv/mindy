@@ -225,9 +225,16 @@
             const cd = event.clipboardData;
             if (!cd || disabled) return false;
             const html = cd.getData?.("text/html") ?? "";
-            if (onHtmlTextPaste && !html.trim()) {
-              const plain = cd.getData?.("text/plain") ?? "";
-              if (looksLikeHtmlMarkup(plain)) {
+            const plain = cd.getData?.("text/plain") ?? "";
+            if (onHtmlTextPaste && looksLikeHtmlMarkup(plain)) {
+              // Also catch HTML copied from a code block or IDE, where the clipboard
+              // carries syntax-highlighted text/html wrapping the escaped HTML source.
+              const isRawHtmlSource =
+                !html.trim() ||
+                looksLikeHtmlMarkup(
+                  new DOMParser().parseFromString(html, "text/html").body.textContent ?? "",
+                );
+              if (isRawHtmlSource) {
                 event.preventDefault();
                 onHtmlTextPaste(plain);
                 return true;
