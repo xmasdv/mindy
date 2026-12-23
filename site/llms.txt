@@ -40,13 +40,13 @@
 ## Canonical Pages
 
 ### English
-- Home: https://mindy.email/
-- Features & Video Tour: https://mindy.email/features
+- Home & Video Tour: https://mindy.email/
+- Features: https://mindy.email/features
 - Download: https://mindy.email/download
 - Privacy Policy: https://mindy.email/privacy
 
 ### Español
-- Inicio: https://mindy.email/es/
-- Funciones y Video: https://mindy.email/es/features
+- Inicio y Video: https://mindy.email/es/
+- Funciones: https://mindy.email/es/features
 - Descargar: https://mindy.email/es/download
 - Política de Privacidad: https://mindy.email/es/privacy
