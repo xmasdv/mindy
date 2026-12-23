@@ -76,27 +76,71 @@ fn resolve_folder_rows(
     Ok((folder_ref, rows, capped))
 }
 
-/// Syncs the folder with the server (reusing the same index-sync path as
-/// `list_messages`), groups the fresh folder rows into conversations, and
-/// enriches them with `to` and `has_attachments` from the fetched summaries.
+/// Whether `folder_conversations` should sync with the server or reuse a
+/// usable cached header-index snapshot when available.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Freshness {
+    /// Always sync the newest folder slice from IMAP before grouping.
+    Sync,
+    /// Reuse a non-empty cached snapshot with a valid `UIDVALIDITY` if present,
+    /// falling back to a server sync when the index is off or cold.
+    Cached,
+}
+
+/// Returns whether `folder_conversations` must hit the server given the
+/// requested `freshness` and whether a usable cached page exists.
+fn should_sync_folder(freshness: Freshness, has_usable_cache: bool) -> bool {
+    match freshness {
+        Freshness::Sync => true,
+        Freshness::Cached => !has_usable_cache,
+    }
+}
+
+/// Loads the folder's conversations at the requested `freshness`.
+///
+/// `Freshness::Sync` always fetches the newest server slice via
+/// `imap::list_slice`, resolves the folder rows, groups them, and enriches the
+/// resulting rows with `to` and `has_attachments` from the fetched summaries.
+/// `Freshness::Cached` groups directly from a non-empty cached snapshot with a
+/// non-zero `UIDVALIDITY` without hitting the server (skipping
+/// `enrich_from_summaries`), falling back to the sync path when the index is
+/// off or cold.
 async fn folder_conversations(
     state: &AppState,
     cache: &CacheStore,
     account_id: &str,
     folder: &str,
+    freshness: Freshness,
 ) -> AppResult<(FolderRef, Vec<StoredRow>, Vec<ConversationRow>)> {
     let account = state.account(account_id).await?;
-    let judge = state.judge(&account);
-    let slice = state
-        .with_session(account_id, |s, caps| {
-            let (folder, judge) = (folder.to_owned(), judge.clone());
-            let sync = cache.handle(account_id);
-            Box::pin(async move {
-                imap::list_slice(s, caps, &folder, 0, MAX_PAGE_SIZE, sync, &judge).await
+    let cached = cache
+        .snapshot(account_id, folder)
+        .filter(|page| !page.messages.is_empty() && page.uid_validity != 0);
+
+    let (folder_ref, rows, capped, summaries) = if !should_sync_folder(freshness, cached.is_some())
+        && let Some(cached) = cached
+    {
+        let folder_ref = FolderRef {
+            account_id: account_id.to_owned(),
+            folder: folder.to_owned(),
+            uid_validity: cached.uid_validity,
+        };
+        let capped = cached.messages.len() >= cache::FOLDER_CAP;
+        (folder_ref, cached.messages, capped, None)
+    } else {
+        let judge = state.judge(&account);
+        let slice = state
+            .with_session(account_id, |s, caps| {
+                let (folder, judge) = (folder.to_owned(), judge.clone());
+                let sync = cache.handle(account_id);
+                Box::pin(async move {
+                    imap::list_slice(s, caps, &folder, 0, MAX_PAGE_SIZE, sync, &judge).await
+                })
             })
-        })
-        .await?;
-    let (folder_ref, rows, capped) = resolve_folder_rows(cache, account_id, folder, &slice)?;
+            .await?;
+        let (folder_ref, rows, capped) = resolve_folder_rows(cache, account_id, folder, &slice)?;
+        (folder_ref, rows, capped, Some(slice.messages))
+    };
 
     if account.auth == AuthMethod::GoogleOauth && !rows.is_empty() {
         let missing: Vec<u32> = rows
@@ -126,17 +170,27 @@ async fn folder_conversations(
         if !fetched.is_empty() || rows.iter().any(|r| r.gm_thread_id.is_some()) {
             let mut grouped =
                 conversations::group_gmail_threads(&folder_ref, &rows, &fetched, capped);
-            conversations::enrich_from_summaries(&mut grouped, &slice.messages);
+            if let Some(summaries) = summaries.as_deref() {
+                conversations::enrich_from_summaries(&mut grouped, summaries);
+            }
             return Ok((folder_ref, rows, grouped));
         }
     }
 
     let mut grouped = conversations::group_header_fallback(&folder_ref, &rows, capped);
-    conversations::enrich_from_summaries(&mut grouped, &slice.messages);
+    if let Some(summaries) = summaries.as_deref() {
+        conversations::enrich_from_summaries(&mut grouped, summaries);
+    }
     Ok((folder_ref, rows, grouped))
 }
 
 /// Lists one cursor-paged slice of grouped conversations for `account_id`/`folder`.
+///
+/// The first page (`cursor` is `None`) syncs the folder with the server and
+/// enriches rows with `to` and `has_attachments` from the fetched summaries.
+/// Later pages (`cursor` is `Some`) group from the cached header index when
+/// available without hitting the server, so rows on later pages carry no `to`
+/// or `has_attachments` (already true past the first 200 messages).
 #[tauri::command]
 pub async fn list_conversations(
     state: State<'_, AppState>,
@@ -147,7 +201,13 @@ pub async fn list_conversations(
     limit: u32,
 ) -> AppResult<ConversationPage> {
     let limit = (limit as usize).clamp(1, MAX_PAGE_SIZE as usize);
-    let (_, _, grouped) = folder_conversations(&state, &cache, &account_id, &folder).await?;
+    let freshness = if cursor.is_none() {
+        Freshness::Sync
+    } else {
+        Freshness::Cached
+    };
+    let (_, _, grouped) =
+        folder_conversations(&state, &cache, &account_id, &folder, freshness).await?;
     Ok(conversations::page(grouped, cursor.as_ref(), limit))
 }
 
@@ -161,8 +221,14 @@ pub async fn conversation_members(
     message: MessageRef,
     include_sent: bool,
 ) -> AppResult<Vec<MessageRef>> {
-    let (folder_ref, rows, grouped) =
-        folder_conversations(&state, &cache, &message.account_id, &message.folder).await?;
+    let (folder_ref, rows, grouped) = folder_conversations(
+        &state,
+        &cache,
+        &message.account_id,
+        &message.folder,
+        Freshness::Cached,
+    )
+    .await?;
     if folder_ref.uid_validity != message.uid_validity {
         return Err(AppError::StaleFolder);
     }
@@ -468,5 +534,13 @@ mod tests {
         assert!(!capped);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn should_sync_folder_matrix() {
+        assert!(should_sync_folder(Freshness::Sync, false));
+        assert!(should_sync_folder(Freshness::Sync, true));
+        assert!(should_sync_folder(Freshness::Cached, false));
+        assert!(!should_sync_folder(Freshness::Cached, true));
     }
 }
