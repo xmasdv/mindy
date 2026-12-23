@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - **New teal app icon:** the Mindy app icon is a teal tile with a brand-blue left arc and a light-blue right arc, replacing the blue-navy tile; the red unread badge is unchanged.
+- Windows notifications show the new teal app icon.
 - **Reader toolbar shows its actions:** **Report spam / Not spam**, **Print / Save PDF**, **Export .eml** and **Show original** are icon buttons in the reader and the message window instead of being hidden in the **···** menu. Actions fold into **···** one at a time, from the end, as the window narrows, instead of at a single width breakpoint. **Show original** shows its on or off state.
 
 ### Fixed
