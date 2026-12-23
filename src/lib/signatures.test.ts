@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
-import { adoptCanonical, createAutosave, imageFitsBudget, previewHtml, SIGNATURE_MAX_HTML_BYTES, remoteImageUrls, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
+import { adoptCanonical, createAutosave, imageFitsBudget, previewHtml, replaceImageSrc, SIGNATURE_MAX_HTML_BYTES, remoteImageUrls, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
 import { mockInvoke } from "./mock";
 import { Window as HappyWindow } from "happy-dom";
 
@@ -261,5 +261,42 @@ describe("canonical signature HTML", () => {
     const saved = await mail.saveSignature({ id: "", name: "Canon", html: "<p>c</p>" }, ["https://x.example/a.png"]);
     expect(saved.html).toBe("<p>c</p>");
     expect(mail.prefs.signatures.find((s) => s.id === saved.id)).toEqual({ id: saved.id, name: "Canon", html: "<p>c</p>" });
+  });
+});
+
+describe("replaceImageSrc", () => {
+  beforeEach(() => vi.stubGlobal("DOMParser", new HappyWindow().DOMParser));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("replaces an exact matching src and leaves surrounding table/style HTML intact", () => {
+    const html = '<table cellpadding="0" style="color:red"><tbody><tr><td><img src="https://cdn.example/logo.png" alt="Logo" width="80"></td></tr></tbody></table>';
+    const out = replaceImageSrc(html, "https://cdn.example/logo.png", "data:image/png;base64,AAAA");
+    expect(out).toBe('<table cellpadding="0" style="color:red"><tbody><tr><td><img src="data:image/png;base64,AAAA" alt="Logo" width="80"></td></tr></tbody></table>');
+  });
+
+  it("matches URLs with &amp; HTML entities and ASCII whitespace trimming", () => {
+    const html = '<p><img src="  https://www.dropbox.com/scl/fi/abc/logo.png?rlkey=abc&amp;dl=1  " alt="Dropbox"></p>';
+    const out = replaceImageSrc(html, " https://www.dropbox.com/scl/fi/abc/logo.png?rlkey=abc&dl=1 ", "data:image/png;base64,BBBB");
+    expect(out).toBe('<p><img src="data:image/png;base64,BBBB" alt="Dropbox"></p>');
+  });
+
+  it("replaces multiple occurrences of the target src", () => {
+    const html = '<img src="https://cdn.example/a.png"><p>mid</p><img src="https://cdn.example/a.png" width="10">';
+    const out = replaceImageSrc(html, "https://cdn.example/a.png", "data:image/png;base64,CCCC");
+    expect(out).toBe('<img src="data:image/png;base64,CCCC"><p>mid</p><img src="data:image/png;base64,CCCC" width="10">');
+  });
+
+  it("returns null when there is no match or inputs are empty", () => {
+    expect(replaceImageSrc('<img src="https://cdn.example/other.png">', "https://cdn.example/a.png", "data:image/png;base64,AAAA")).toBeNull();
+    expect(replaceImageSrc("", "https://cdn.example/a.png", "data:image/png;base64,AAAA")).toBeNull();
+    expect(replaceImageSrc('<img alt="no src">', "", "data:image/png;base64,AAAA")).toBeNull();
+  });
+
+  it("matches a query-redacted backend failure URL against an img src carrying query parameters", () => {
+    const html = '<img src="https://www.dropbox.com/scl/fi/abc/yo3.jpg?rlkey=secret&amp;dl=1" width="82">';
+    const redacted = "https://www.dropbox.com/scl/fi/abc/yo3.jpg";
+    expect(replaceImageSrc(html, redacted, "data:image/png;base64,LOCAL")).toBe(
+      '<img src="data:image/png;base64,LOCAL" width="82">',
+    );
   });
 });

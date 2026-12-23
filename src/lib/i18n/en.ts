@@ -978,6 +978,9 @@ export const en = {
   "signatures.mode.html": "HTML",
   "signatures.mode.htmlOnlyHint": "This signature uses HTML formatting or remote images and is edited as HTML.",
   "signatures.htmlPlaceholder": "Paste or write HTML…",
+  "signatures.htmlTools": "HTML tools",
+  "signatures.insertImage": "Insert image from file",
+  "signatures.replaceImage": "Replace from file",
 
   // Privacy settings
   "privacy.logosDeleted": "Saved logos deleted",

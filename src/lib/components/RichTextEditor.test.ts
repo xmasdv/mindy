@@ -367,4 +367,22 @@ describe("RichTextEditor image paste and resize", () => {
     proseLink.dispatchEvent(proseClick);
     expect(proseClick.defaultPrevented).toBe(true);
   });
+
+  it("calls onHtmlTextPaste when raw HTML is pasted from a code block carrying both text/plain and text/html", async () => {
+    const onHtmlTextPaste = vi.fn();
+    await setup({ onHtmlTextPaste });
+    const raw = "<table><tr><td>Christian</td></tr></table>";
+    const escapedHtml = `<pre><code>${raw.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code></pre>`;
+    const event = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(event, "clipboardData", {
+      value: {
+        files: [],
+        items: [],
+        getData: (type: string) => (type === "text/plain" ? raw : type === "text/html" ? escapedHtml : ""),
+      },
+    });
+    screen.getByRole("textbox").dispatchEvent(event);
+    expect(onHtmlTextPaste).toHaveBeenCalledWith(raw);
+    expect(event.defaultPrevented).toBe(true);
+  });
 });

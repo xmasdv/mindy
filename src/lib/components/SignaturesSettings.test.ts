@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api";
+import { SIGNATURE_MAX_HTML_BYTES } from "#lib/signatures";
 import { mail } from "#lib/store.svelte";
 import type { SavedSignature } from "#lib/types";
 import SignaturesSettings from "./SignaturesSettings.svelte";
@@ -264,5 +265,84 @@ describe("signature sheet", () => {
     await tick();
     expect(visualBox.querySelector('img[src="https://evil.example/md.png"]')).toBeNull();
     expect(within(dialog).getByRole("img", { name: "Saving image…", hidden: true })).toBeTruthy();
+  });
+
+  it("inserts a local image at the HTML textarea cursor and triggers autosave", async () => {
+    const tableHtml = "<table><tr><td>Ana</td></tr></table>";
+    mail.prefs.signatures = [{ id: "s1", name: "TableSig", html: tableHtml }];
+    const pick = vi.spyOn(api, "pickSignatureImage").mockResolvedValue(IMAGE);
+    const save = vi.spyOn(api, "saveSignature").mockImplementation(async (s) => ({ ...s }) as SavedSignature);
+    const user = userEvent.setup();
+    render(SignaturesSettings);
+    await user.click(screen.getByRole("button", { name: "TableSig" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
+    const htmlBox = within(dialog).getByRole("textbox", { name: "HTML", hidden: true }) as HTMLTextAreaElement;
+    const pos = tableHtml.indexOf("</td>");
+    htmlBox.setSelectionRange(pos, pos);
+
+    await user.click(within(dialog).getByRole("button", { name: "Insert image from file", hidden: true }));
+    await vi.waitFor(() => expect(pick).toHaveBeenCalledOnce());
+    expect(htmlBox.value).toBe(`<table><tr><td>Ana<img src="${IMAGE.src}" alt="logo.png" width="120" height="40"></td></tr></table>`);
+
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce(), { timeout: 4000 });
+    expect(save.mock.calls[0][0].html).toBe(htmlBox.value);
+  });
+
+  it("refuses an oversized image in HTML mode with the budget error", async () => {
+    const tableHtml = "<table><tr><td>Ana</td></tr></table>";
+    mail.prefs.signatures = [{ id: "s1", name: "TableSig", html: tableHtml }];
+    const huge = { ...IMAGE, src: "data:image/png;base64," + "A".repeat(SIGNATURE_MAX_HTML_BYTES) };
+    vi.spyOn(api, "pickSignatureImage").mockResolvedValue(huge);
+    const save = vi.spyOn(api, "saveSignature").mockImplementation(async (s) => ({ ...s }) as SavedSignature);
+    const user = userEvent.setup();
+    render(SignaturesSettings);
+    await user.click(screen.getByRole("button", { name: "TableSig" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
+    const htmlBox = within(dialog).getByRole("textbox", { name: "HTML", hidden: true }) as HTMLTextAreaElement;
+
+    await user.click(within(dialog).getByRole("button", { name: "Insert image from file", hidden: true }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("does not fit in the space left");
+    expect(htmlBox.value).toBe(tableHtml);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("replaces a failed remote Dropbox URL via Replace from file, clears it from the failed list, and autosaves", async () => {
+    const dropboxRaw = "https://www.dropbox.com/scl/fi/abc/logo.png?rlkey=abc&amp;dl=1";
+    const dropboxDecoded = "https://www.dropbox.com/scl/fi/abc/logo.png?rlkey=abc&dl=1";
+    const tableHtml = `<table style="color:red"><tbody><tr><td><img src="${dropboxRaw}" alt="Logo"></td></tr></tbody></table>`;
+    mail.prefs.signatures = [{ id: "s1", name: "DropboxSig", html: tableHtml }];
+    vi.spyOn(api, "pickSignatureImage").mockResolvedValue(IMAGE);
+    const save = vi.spyOn(api, "saveSignature")
+      .mockResolvedValueOnce({
+        id: "s1",
+        name: "DropboxSig!",
+        html: tableHtml,
+        imageFailures: [{ url: dropboxDecoded, kind: "unreadable" }],
+        replacements: [],
+      })
+      .mockImplementation(async (s) => ({ ...s }) as SavedSignature);
+
+    const user = userEvent.setup();
+    render(SignaturesSettings);
+    await user.click(screen.getByRole("button", { name: "DropboxSig" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
+
+    // Trigger a save so the remote Dropbox image fails to embed.
+    await user.type(within(dialog).getByRole("textbox", { name: "Name", hidden: true }), "!");
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 4000 });
+
+    const replaceBtn = await within(dialog).findByRole("button", { name: "Replace from file", hidden: true });
+    await user.click(replaceBtn);
+
+    const htmlBox = within(dialog).getByRole("textbox", { name: "HTML", hidden: true }) as HTMLTextAreaElement;
+    await vi.waitFor(() => expect(htmlBox.value).toContain(`src="${IMAGE.src}"`));
+    expect(htmlBox.value).not.toContain("dropbox.com");
+    expect(htmlBox.value).toContain('style="color:red"');
+    expect(within(dialog).queryByRole("button", { name: "Replace from file", hidden: true })).toBeNull();
+
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2), { timeout: 4000 });
+    expect(save.mock.calls[1][0].html).toBe(htmlBox.value);
+    expect(save.mock.calls[1][1]).toEqual([]);
   });
 });
