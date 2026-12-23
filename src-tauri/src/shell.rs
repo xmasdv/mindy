@@ -92,6 +92,16 @@ pub fn compose_window_route(account_id: &str, options: Option<&ComposeWindowOpti
     format!("/compose?{}", query.finish())
 }
 
+pub(crate) fn is_allowed_app_navigation(url: &tauri::Url) -> bool {
+    match (url.scheme(), url.host_str()) {
+        ("tauri", Some("localhost")) => true,
+        ("http" | "https", Some("tauri.localhost")) => true,
+        #[cfg(debug_assertions)]
+        ("http", Some("localhost" | "127.0.0.1")) => url.port() == Some(1420),
+        _ => false,
+    }
+}
+
 fn apply_window_chrome<'a, R: tauri::Runtime, M: Manager<R>>(
     builder: tauri::WebviewWindowBuilder<'a, R, M>,
 ) -> tauri::WebviewWindowBuilder<'a, R, M> {
@@ -124,7 +134,8 @@ pub async fn open_compose_window(
             .inner_size(760.0, 680.0)
             .min_inner_size(560.0, 480.0)
             .center()
-            .visible(true);
+            .visible(true)
+            .on_navigation(|url| is_allowed_app_navigation(url));
     apply_window_chrome(builder)
         .build()
         .map_err(|e| AppError::Storage(e.to_string()))?;
@@ -193,7 +204,8 @@ pub async fn open_message_window(app: AppHandle, message: MessageRef) -> AppResu
             .inner_size(820.0, 680.0)
             .min_inner_size(560.0, 480.0)
             .center()
-            .visible(true);
+            .visible(true)
+            .on_navigation(|url| is_allowed_app_navigation(url));
     apply_window_chrome(builder)
         .build()
         .map_err(|e| AppError::Storage(e.to_string()))?;
@@ -219,7 +231,8 @@ pub async fn open_local_eml_window(
             .inner_size(820.0, 680.0)
             .min_inner_size(560.0, 480.0)
             .center()
-            .visible(true);
+            .visible(true)
+            .on_navigation(|url| is_allowed_app_navigation(url));
     apply_window_chrome(builder)
         .build()
         .map_err(|e| AppError::Storage(e.to_string()))?;
@@ -956,5 +969,55 @@ mod tests {
             local_eml_window_route("abc-123"),
             "/message?localEmlId=abc-123"
         );
+    }
+
+    #[test]
+    fn allowed_app_navigation_accepts_only_mindy_origins() {
+        let parse = |raw: &str| tauri::Url::parse(raw).expect(raw);
+
+        assert!(is_allowed_app_navigation(&parse("tauri://localhost/")));
+        assert!(is_allowed_app_navigation(&parse(
+            "tauri://localhost/compose?accountId=1"
+        )));
+        assert!(is_allowed_app_navigation(&parse(
+            "https://tauri.localhost/"
+        )));
+        assert!(is_allowed_app_navigation(&parse(
+            "http://tauri.localhost/message?uid=42"
+        )));
+
+        #[cfg(debug_assertions)]
+        {
+            assert!(is_allowed_app_navigation(&parse("http://localhost:1420/")));
+            assert!(is_allowed_app_navigation(&parse(
+                "http://127.0.0.1:1420/compose"
+            )));
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            assert!(!is_allowed_app_navigation(&parse("http://localhost:1420/")));
+            assert!(!is_allowed_app_navigation(&parse(
+                "http://127.0.0.1:1420/compose"
+            )));
+        }
+
+        for blocked in [
+            "https://example.com/",
+            "http://wa.me/123456",
+            "mailto:user@example.com",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<h1>hi</h1>",
+            "about:blank",
+            "https://tauri.localhost.evil.com/",
+            "tauri://evil.com/",
+            "http://localhost:9999/",
+            "https://localhost:1420/",
+        ] {
+            assert!(
+                !is_allowed_app_navigation(&parse(blocked)),
+                "expected {blocked} to be rejected"
+            );
+        }
     }
 }

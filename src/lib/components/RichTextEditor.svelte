@@ -261,7 +261,18 @@
     );
     editor = ed;
     onready?.(ed);
-    return () => ed.destroy();
+    const blockLinkNavigation = (event: MouseEvent) => {
+      if ((event.target as Element | null)?.closest?.("a")) {
+        event.preventDefault();
+      }
+    };
+    host.addEventListener("click", blockLinkNavigation, true);
+    host.addEventListener("auxclick", blockLinkNavigation, true);
+    return () => {
+      host.removeEventListener("click", blockLinkNavigation, true);
+      host.removeEventListener("auxclick", blockLinkNavigation, true);
+      ed.destroy();
+    };
   });
 
   $effect(() => {

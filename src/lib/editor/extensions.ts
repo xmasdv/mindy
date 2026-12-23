@@ -98,6 +98,13 @@ export const RawSignatureBlock = Node.create<RawSignatureBlockOptions>({
       render(current);
       const refresh = () => render(current);
       this.storage.refreshers.add(refresh);
+      const blockLinkNavigation = (event: MouseEvent) => {
+        if ((event.target as Element | null)?.closest?.("a")) {
+          event.preventDefault();
+        }
+      };
+      dom.addEventListener("click", blockLinkNavigation);
+      dom.addEventListener("auxclick", blockLinkNavigation);
       return {
         dom,
         update: (updatedNode) => {
@@ -107,6 +114,8 @@ export const RawSignatureBlock = Node.create<RawSignatureBlockOptions>({
           return true;
         },
         destroy: () => {
+          dom.removeEventListener("click", blockLinkNavigation);
+          dom.removeEventListener("auxclick", blockLinkNavigation);
           this.storage.refreshers.delete(refresh);
         },
       };

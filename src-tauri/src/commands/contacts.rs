@@ -47,7 +47,8 @@ pub async fn open_contacts_window(app: AppHandle) -> AppResult<String> {
     .inner_size(1040.0, 680.0)
     .min_inner_size(720.0, 480.0)
     .center()
-    .visible(true);
+    .visible(true)
+    .on_navigation(|url| crate::shell::is_allowed_app_navigation(url));
     #[cfg(target_os = "macos")]
     let builder = builder
         .decorations(true)

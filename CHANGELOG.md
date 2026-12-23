@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **External links inside the composer and app shell never navigate the Mindy window:** every Tauri webview window (`main`, `compose`, `message`, `contacts`) now enforces an `on_navigation` origin allowlist rejecting non-app URLs, `RawSignatureBlock` and `RichTextEditor` prevent default link navigation on click, and the app layout blocks external `<a href>` clicks in capture phase.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added
