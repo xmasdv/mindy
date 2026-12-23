@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { QuotedOriginal, RawSignatureBlock, SignatureBlock, applySignature, composeHtml, hasQuotedOriginal, inlineImageBytes, removeQuotedOriginal, sanitizePastedHtml } from "./extensions";
 import type { Signature } from "#lib/types";
 
@@ -155,6 +155,40 @@ describe("RawSignatureBlock", () => {
     expect(ed.view.dom.innerHTML).toContain("data:image/png;base64,AAAA");
     expect(ed.getHTML()).toContain("https://evil.example/beacon.png");
     ed.destroy();
+  });
+
+  it("serialises rawSignatureBlock in an inert document without assigning remote-bearing innerHTML on the live document", () => {
+    const remoteSig: Signature = {
+      id: "rem-inert",
+      name: "Remote",
+      html: '<table><tr><td><img src="https://evil.example/beacon.png"></td></tr></table>',
+    };
+    const ed = createEditor(composeHtml(remoteSig, ""), [remoteSig]);
+    const origCreate = document.createElement.bind(document);
+    const assignedHtml: string[] = [];
+    const spy = vi.spyOn(document, "createElement").mockImplementation(((tagName: string, options?: ElementCreationOptions) => {
+      const el = origCreate(tagName, options);
+      const desc = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+      if (desc?.set && desc?.get) {
+        Object.defineProperty(el, "innerHTML", {
+          configurable: true,
+          get() { return desc.get!.call(this); },
+          set(value: string) {
+            assignedHtml.push(String(value));
+            desc.set!.call(this, value);
+          },
+        });
+      }
+      return el;
+    }) as typeof document.createElement);
+    try {
+      const html = ed.getHTML();
+      expect(html).toContain("https://evil.example/beacon.png");
+      expect(assignedHtml.some((v) => v.includes("https://evil.example/beacon.png"))).toBe(false);
+    } finally {
+      spy.mockRestore();
+      ed.destroy();
+    }
   });
 });
 

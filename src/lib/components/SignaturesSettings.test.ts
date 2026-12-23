@@ -163,6 +163,10 @@ describe("signature sheet", () => {
     await user.click(screen.getByRole("button", { name: "TableSig" }));
     let dialog = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
     expect((within(dialog).getByRole("button", { name: "Visual", hidden: true }) as HTMLButtonElement).disabled).toBe(true);
+    const modeSwitch = within(dialog).getByRole("group", { name: "Editor mode", hidden: true });
+    const describedBy = modeSwitch.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(dialog.querySelector(`#${CSS.escape(describedBy!)}`)?.textContent).toContain("edited as HTML");
     await user.click(within(dialog).getByRole("button", { name: "Done", hidden: true }));
     await vi.waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
 
@@ -175,5 +179,27 @@ describe("signature sheet", () => {
     await user.click(screen.getByRole("button", { name: "PlainSig" }));
     dialog = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
     expect((within(dialog).getByRole("button", { name: "Visual", hidden: true }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(dialog).getByRole("group", { name: "Editor mode", hidden: true }).getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("renders card preview as an inert non-button without nested links and still opens the editor on card click", async () => {
+    const user = userEvent.setup();
+    mail.prefs.signatures = [
+      { id: "link1", name: "Acme", html: '<p><a href="https://acme.example">Acme</a></p>' },
+    ];
+    render(SignaturesSettings);
+
+    const card = screen.getByRole("list", { name: "Saved signatures" }).querySelector("li.sig") as HTMLElement;
+    expect(card.querySelector("button a[href]")).toBeNull();
+    const link = card.querySelector('a[href="https://acme.example"]') as HTMLElement;
+    expect(link).toBeTruthy();
+    const preview = link.closest(".preview") as HTMLElement;
+    expect(preview).toBeTruthy();
+    expect(preview.tagName).not.toBe("BUTTON");
+    expect(preview.hasAttribute("inert")).toBe(true);
+    expect(link.closest("[aria-hidden='true']")).toBeNull();
+
+    await user.click(preview);
+    expect(await screen.findByRole("dialog", { name: "Edit signature", hidden: true })).toBeTruthy();
   });
 });

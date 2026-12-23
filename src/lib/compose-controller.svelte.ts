@@ -5,7 +5,7 @@ import type { Editor } from "@tiptap/core";
 import { untrack } from "svelte";
 import { api, isTauri } from "#lib/api";
 import { userMessage } from "#lib/errors";
-import { applySignature, composeHtml, inlineImageBytes } from "#lib/editor/extensions";
+import { applySignature, composeHtml, inlineImageBytes, removeRawSignature } from "#lib/editor/extensions";
 import { signatureKindFor } from "#lib/signatures";
 import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
 import { plainTextToHtml } from "#lib/os-open";
@@ -187,11 +187,12 @@ export class ComposeController {
     // Refresh saved signatures when a standalone compose window regains focus.
     const onWindowFocus = this.windowMode && typeof window !== "undefined"
       ? () => {
-          void mail.loadSignatures().then(() => {
-            if (!alive) return;
+          void mail.loadSignatures().then((ok) => {
+            if (!alive || !ok) return;
             if (this.signatureId && !mail.prefs.signatures.some((s) => s.id === this.signatureId)) {
+              const missingId = this.signatureId;
               this.signatureId = "";
-              if (this.editor) applySignature(this.editor, null);
+              if (this.editor) removeRawSignature(this.editor, missingId);
             }
           });
         }

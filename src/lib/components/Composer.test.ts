@@ -811,6 +811,7 @@ describe("composer Tab path and quoted original removal", () => {
     mail.prefs.signatures = [];
     const loadSpy = vi.spyOn(mail, "loadSignatures").mockImplementation(async () => {
       mail.prefs.signatures = [{ id: "s2", name: "Personal", html: "<p>Me</p>" }];
+      return true;
     });
     const user = userEvent.setup();
     render(ComposerTestHost, { draft: emptyDraft("a") });
@@ -820,7 +821,7 @@ describe("composer Tab path and quoted original removal", () => {
     const picker = within(dialog).getByRole("button", { name: /Signature/ });
     expect(picker.textContent).toContain("No signature");
     await user.click(picker);
-    expect(await screen.findByRole("option", { name: "No signatures saved (Settings → Signatures)" })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "No signatures saved (Settings → Composing)" })).toBeTruthy();
     await user.keyboard("{Escape}");
 
     window.dispatchEvent(new Event("focus"));
@@ -873,20 +874,54 @@ describe("composer Tab path and quoted original removal", () => {
     }
   });
 
-  it("removes the signature block from the editor when the active signature is deleted before window focus", async () => {
-    mail.prefs.signatures = [{ id: "s1", name: "Work", html: "<p>SIG-DELETED</p>" }];
+  it("keeps an ordinary signature block and text typed inside it when the active signature is deleted before window focus", async () => {
+    mail.prefs.signatures = [{ id: "s1", name: "Work", html: "<p>SIG-ORD</p>" }];
     mail.prefs.signatureDefaults = { a: "s1" };
-    const loadSpy = vi.spyOn(mail, "loadSignatures").mockImplementation(async () => {
-      mail.prefs.signatures = [];
-    });
+    const listSpy = vi.spyOn(api, "listSignatures").mockResolvedValue({ signatures: [], defaults: {}, replyDefaults: {} });
     render(ComposerTestHost, { draft: emptyDraft("a") });
     const dialog = await screen.findByRole("main", { name: "New message", hidden: true });
     const textbox = await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
-    expect(textbox.textContent).toContain("SIG-DELETED");
+    const sigEl = textbox.querySelector('[data-mindy-signature="s1"]')!;
+    expect(sigEl.textContent).toContain("SIG-ORD");
+    const sigP = sigEl.querySelector("p")!;
+    sigP.textContent = "SIG-ORD edited by user";
 
     window.dispatchEvent(new Event("focus"));
-    await vi.waitFor(() => expect(loadSpy).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(textbox.textContent).not.toContain("SIG-DELETED"));
-    expect(textbox.querySelector('[data-mindy-signature="s1"]')).toBeNull();
+    await vi.waitFor(() => expect(listSpy).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(within(dialog).getByRole("button", { name: /Signature/ }).textContent).toContain("No signature"));
+    expect(textbox.textContent).toContain("SIG-ORD edited by user");
+    expect(textbox.querySelector('[data-mindy-signature]')).toBeTruthy();
+  });
+
+  it("removes a raw signature block when the active raw signature is deleted before window focus", async () => {
+    mail.prefs.signatures = [{ id: "raw1", name: "Table", html: "<table><tr><td>RAW-DELETED</td></tr></table>" }];
+    mail.prefs.signatureDefaults = { a: "raw1" };
+    const listSpy = vi.spyOn(api, "listSignatures").mockResolvedValue({ signatures: [], defaults: {}, replyDefaults: {} });
+    render(ComposerTestHost, { draft: emptyDraft("a") });
+    const dialog = await screen.findByRole("main", { name: "New message", hidden: true });
+    const textbox = await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
+    expect(textbox.textContent).toContain("RAW-DELETED");
+
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(listSpy).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(textbox.textContent).not.toContain("RAW-DELETED"));
+    expect(textbox.querySelector('[data-mindy-signature="raw1"]')).toBeNull();
+  });
+
+  it("keeps a raw signature block when api.listSignatures rejects on window focus", async () => {
+    mail.prefs.signatures = [{ id: "raw1", name: "Table", html: "<table><tr><td>RAW-KEEP</td></tr></table>" }];
+    mail.prefs.signatureDefaults = { a: "raw1" };
+    const listSpy = vi.spyOn(api, "listSignatures").mockRejectedValue(new Error("offline"));
+    render(ComposerTestHost, { draft: emptyDraft("a") });
+    const dialog = await screen.findByRole("main", { name: "New message", hidden: true });
+    const textbox = await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
+    expect(textbox.textContent).toContain("RAW-KEEP");
+
+    mail.prefs.signatures = [];
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(listSpy).toHaveBeenCalledOnce());
+    await tick();
+    expect(textbox.textContent).toContain("RAW-KEEP");
+    expect(textbox.querySelector('[data-mindy-signature="raw1"]')).toBeTruthy();
   });
 });

@@ -204,7 +204,7 @@ export const es = {
   "compose.bcc": "Cco",
   "compose.signature": "Firma",
   "compose.noSignature": "Sin firma",
-  "compose.noSignaturesSaved": "No hay firmas guardadas (Ajustes → Firmas)",
+  "compose.noSignaturesSaved": "No hay firmas guardadas (Ajustes → Redacción)",
   "compose.bodyLabel": "Cuerpo del mensaje",
   "compose.attachTitle": "Adjuntar archivos",
   "compose.attach": "Adjuntar",

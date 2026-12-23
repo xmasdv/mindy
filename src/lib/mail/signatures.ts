@@ -14,19 +14,21 @@ export interface SignaturesContext {
 
 /** Loads the saved signatures once; later calls reuse the result. */
 export function ensureSignatures(s: SignaturesContext): Promise<void> {
-  s.prefs.signaturesLoading ??= loadSignatures(s);
+  s.prefs.signaturesLoading ??= loadSignatures(s).then(() => {});
   return s.prefs.signaturesLoading;
 }
 
-export async function loadSignatures(s: SignaturesContext) {
+export async function loadSignatures(s: SignaturesContext): Promise<boolean> {
   try {
     const data = await api.listSignatures();
     s.prefs.signatures = data.signatures;
     s.prefs.signatureDefaults = data.defaults;
     s.prefs.signatureReplyDefaults = data.replyDefaults ?? data.defaults;
+    return true;
   } catch (e) {
     s.prefs.signaturesLoading = null;
     toasts.error(t("mail.signatures.loadFailed", { reason: userMessage(e) }));
+    return false;
   }
 }
 

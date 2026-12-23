@@ -243,10 +243,10 @@
             <button type="button" class="sig-name" onclick={() => openSheet(s)} title={t("common.edit")}>{s.name}</button>
             <button type="button" class="icon-btn" aria-haspopup="menu" aria-label={t("common.actionsFor", { name: s.name })} onclick={(e) => openMenu(e, s)}><Icon name="more" size={16} /></button>
           </div>
-          <button type="button" class="preview" tabindex="-1" aria-hidden="true" onclick={() => openSheet(s)}>
+          <div class="preview" inert>
             <!-- eslint-disable-next-line svelte/no-at-html-tags -- signatures are sanitized by the backend when saved, and previewHtml drops every remote image -->
             {@html previewHtml(s.html)}
-          </button>
+          </div>
         </li>
       {/each}
     </ul>
@@ -301,12 +301,12 @@
           <span class="field-label">{t("common.name")}</span>
           <input class="input" bind:this={nameInput} bind:value={name} oninput={edited} placeholder={t("signatures.namePlaceholder")} maxlength="80" />
         </label>
-        <div class="mode-switch" role="group" aria-label={t("signatures.mode.label")}>
+        <div class="mode-switch" role="group" aria-label={t("signatures.mode.label")} aria-describedby={visualDisabled ? `${uid}-mode-hint` : undefined}>
           <button type="button" class={["mode-btn", editorMode === "visual" && "active"]} aria-pressed={editorMode === "visual"} disabled={visualDisabled} onclick={() => setEditorMode("visual")}>{t("signatures.mode.visual")}</button>
           <button type="button" class={["mode-btn", editorMode === "html" && "active"]} aria-pressed={editorMode === "html"} onclick={() => setEditorMode("html")}>{t("signatures.mode.html")}</button>
         </div>
         {#if visualDisabled}
-          <p class="mode-hint">{t("signatures.mode.htmlOnlyHint")}</p>
+          <p id="{uid}-mode-hint" class="mode-hint">{t("signatures.mode.htmlOnlyHint")}</p>
         {/if}
         <div class="editor-box">
           {#if editorMode === "visual"}

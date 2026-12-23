@@ -207,7 +207,7 @@ export const en = {
   "compose.bcc": "Bcc",
   "compose.signature": "Signature",
   "compose.noSignature": "No signature",
-  "compose.noSignaturesSaved": "No signatures saved (Settings → Signatures)",
+  "compose.noSignaturesSaved": "No signatures saved (Settings → Composing)",
   "compose.bodyLabel": "Message body",
   "compose.attachTitle": "Attach files",
   "compose.attach": "Attach",
