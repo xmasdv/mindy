@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **OS-aware General settings labels:** **Settings → General** now adapts startup, tray/menu bar, and unread-badge wording to Windows, macOS, and Linux (hiding the unread-badge toggle on Linux, where no badge is shown).
 - **The "more" dots were nearly invisible:** the **···** icon (in the reader and the sidebar account rows) now draws solid dots at the same weight as the other icons.
 - **Conversation list sync, recipients, and attachment filter:** conversation mode now syncs with the server instead of returning a frozen local cache, carries recipients (`to`) and attachment indicators (`hasAttachments`) from the latest message so **Sent**/**Drafts** rows and the **With attachments** quick filter work, clarifies in Settings that grouping applies inside a single folder of one account, and keeps the list consistent when toggling the setting.
 
