@@ -12,7 +12,8 @@ which breaks video playback and seeking in Safari and iOS browsers. Because `run
 `/video/*`, only `/video/*` requests count as Worker invocations; all other paths remain free static-asset requests.
 
 Pages and media in `site/`:
-- `/` (`site/index.html`) and `/es/` (`site/es/index.html`) — main landing page (EN/ES) with self-hosted tour video in `site/video/mindy-tour.mp4` (+ `mindy-tour-poster-{en,es}.png`)
+- `/` (`site/index.html`) and `/es/` (`site/es/index.html`) — main landing page (EN/ES) with a 2-column hero and a dedicated `#tour` video section right below it using the self-hosted tour video in `site/video/mindy-tour.mp4` (+ `mindy-tour-poster-{en,es}.png`)
+- Theme: light mode is always the default; `site/theme.js` applies a saved dark preference before first paint (`localStorage` key `mindy-theme`), and the header toggle switches between light and dark styles + screenshots across all pages.
 - `/features` (`site/features.html`) and `/es/features` (`site/es/features.html`) — detailed user-facing feature overview with cropped captures in `site/shots/features/`
 - `/download` (`site/download.html`) and `/es/download` (`site/es/download.html`) — OS-aware downloads
 - `/privacy` (`site/privacy.html`) and `/es/privacy` (`site/es/privacy.html`) — privacy policy

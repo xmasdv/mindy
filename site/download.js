@@ -5,6 +5,7 @@
   'use strict';
 
   var STORE_KEY = 'mindy-lang';
+  var THEME_KEY = 'mindy-theme';
   var API = 'https://api.github.com/repos/xmasdv/mindy/releases/latest';
   var ORIGIN = 'https://github.com/xmasdv/mindy/releases/download/';
   var SITE_URL = 'https://mindy.email/';
@@ -21,8 +22,15 @@
     'nav.faq': `Preguntas`,
     'nav.download': `Descargar`,
     'lang.label': `Idioma`,
+    'theme.toDark': `Cambiar a modo oscuro`,
+    'theme.toLight': `Cambiar a modo claro`,
     'hero.h1': `Todos tus correos en un solo lugar. Mindy.`,
     'hero.lede': `Mindy reúne Gmail, Outlook, iCloud, Yahoo y el correo de tu negocio en tu computadora. Gratis y sin anuncios.`,
+    'hero.watch': `Ver la demo`,
+    'alt.hero': `Ventana principal de Mindy: la barra lateral muestra Todas las bandejas y dos cuentas, la lista muestra correos de ambas y el lector a la derecha muestra un correo abierto con las imágenes bloqueadas.`,
+    'cap.hero': `Datos de ejemplo.`,
+    'tour.h2': `Mira Mindy en acción`,
+    'tour.lede': `Todas tus cuentas, reglas, firmas y deshacer envío en menos de un minuto.`,
     'dl.win': `Descargar gratis para Windows`,
     'dl.mac': `Descargar gratis para Mac`,
     'dl.linux': `Descargar gratis para Linux`,
@@ -197,7 +205,7 @@
     'ft.b2.c1.p': `Marca varios correos o usa los filtros rápidos (Todos, No leídos, Destacados) para archivar, mover, marcar como leídos o eliminar en un solo paso.`,
     'ft.b2.c2.alt': `Menú contextual al hacer clic derecho sobre un mensaje con opciones para responder, reenviar, destacar, marcar como no leído, mover, exportar y eliminar.`,
     'ft.b2.c2.h3': `Clic derecho para actuar al instante`,
-    'ft.b2.c2.p': `Responde, reenvía, destaca, marca como no leído, mueve a cualquier carpeta o cuenta, exporta o elimina directo desde la lista. Al pasar el cursor también aparece un botón rápido para eliminar.`,
+    'ft.b2.c2.p': `Responde, reenvía, destaca, marca como no leído, mueve a cualquier carpeta o cuenta, exporta o elimina directo desde la lista. Al pasar el cursor también aparece un botón rápido para eliminar y un menú ⋮ de acciones.`,
     'ft.b2.c3.alt': `Barra de aviso en la parte inferior de Mindy con el botón Deshacer después de mover o eliminar un mensaje.`,
     'ft.b2.c3.h3': `Deshaz cualquier movimiento o eliminación`,
     'ft.b2.c3.p': `¿Moviste o borraste el correo equivocado? Pulsa Deshacer en el aviso o presiona {undo} para recuperarlo al instante.`,
@@ -208,7 +216,7 @@
     'ft.b8.c1.p': `Crea reglas por remitente, destinatario o asunto para mover, destacar o marcar como leídos los mensajes nuevos de forma automática. Las reglas se ejecutan mientras Mindy está abierta.`,
     'ft.b8.c2.alt': `Configuración de Mindy en Redacción mostrando firmas personalizadas, selectores de firma predeterminada para mensajes nuevos y respuestas, e identidades de remitente.`,
     'ft.b8.c2.h3': `Crea firmas personalizadas`,
-    'ft.b8.c2.p': `Diseña firmas con formato para cada cuenta, elige firmas distintas por defecto para mensajes nuevos y respuestas, y optimiza las imágenes incluidas.`,
+    'ft.b8.c2.p': `Diseña firmas visuales o en HTML para cada cuenta, elige firmas distintas por defecto para mensajes nuevos y respuestas y guarda las imágenes en local.`,
     'ft.b8.c3.alt': `Menú contextual Mover a en la bandeja unificada mostrando carpetas de dos cuentas de correo distintas.`,
     'ft.b8.c3.h3': `Mueve correos entre cuentas`,
     'ft.b8.c3.p': `Mueve cualquier mensaje de una cuenta de correo directo a una carpeta de otra cuenta, desde el menú de clic derecho o arrastrándolo.`,
@@ -219,7 +227,7 @@
     'ft.b3.c1.p': `Sigue todas las respuestas en un solo hilo ordenado, o abre cualquier mensaje en su propia ventana para leerlo aparte.`,
     'ft.b3.c2.alt': `Barra de herramientas adaptable con menú de opciones adicionales mostrando Imprimir, Guardar como PDF y Exportar.`,
     'ft.b3.c2.h3': `Barra adaptable, imprimir y guardar`,
-    'ft.b3.c2.p': `Los botones se adaptan a tu ventana y se agrupan en ··· si hay poco espacio. Pulsa {print} para imprimir o guardar como PDF, exporta en .eml o abre enlaces mailto: y archivos .eml directo en Mindy.`,
+    'ft.b3.c2.p': `Los botones se adaptan a tu ventana y se agrupan en ⋮ si hay poco espacio. Pulsa {print} para imprimir o guardar como PDF, exporta en .eml o abre enlaces mailto: y archivos .eml directo en Mindy.`,
     'ft.b4.h2': `Escribe y responde sin miedo`,
     'ft.b4.lede': `Responde justo debajo del mensaje que lees, con una red de seguridad por si cambias de opinión.`,
     'ft.b4.c1.alt': `Editor de respuesta integrado debajo del mensaje leído, con selector de identidad de remitente y firma.`,
@@ -309,20 +317,47 @@
     });
   }
 
-  // Screenshots: the language decides which set of images to load (light/dark still come from the media query).
-  function showShots(lang) {
+  var activeLang = onEsRoute ? 'es' : 'en';
+  var activeTheme = root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+
+  function saveTheme(theme) {
+    try { localStorage.setItem(THEME_KEY, theme); } catch { /* private mode: keep going */ }
+  }
+
+  function syncThemeButton() {
+    var btn = document.getElementById('theme-toggle');
+    if (!btn) return;
+    var isDark = activeTheme === 'dark';
+    var key = isDark ? 'theme.toLight' : 'theme.toDark';
+    var fallback = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+    var label = text(key, activeLang, fallback);
+    btn.setAttribute('aria-pressed', String(isDark));
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+  }
+
+  // Screenshots follow the active language and chosen theme (light is the default).
+  function showShots(lang, theme) {
+    var mode = theme || activeTheme;
     var assetPrefix = isHttp ? '/' : '';
     [].forEach.call(document.querySelectorAll('[data-shot]'), function (pic) {
       var base = assetPrefix + 'shots/' + pic.getAttribute('data-shot') + '-' + lang + '-';
       var img = pic.querySelector('img');
-      var src = pic.querySelector('source');
-      if (img) img.setAttribute('src', base + 'light.png');
-      if (src) src.setAttribute('srcset', base + 'dark.png');
+      if (img) img.setAttribute('src', base + (mode === 'dark' ? 'dark.png' : 'light.png'));
     });
     [].forEach.call(document.querySelectorAll('video[data-poster]'), function (vid) {
       var posterBase = vid.getAttribute('data-poster').replace(/^\/+/, '');
       vid.setAttribute('poster', assetPrefix + posterBase + '-' + lang + '.png');
     });
+  }
+
+  function applyTheme(theme, persist) {
+    activeTheme = theme === 'dark' ? 'dark' : 'light';
+    if (activeTheme === 'dark') root.setAttribute('data-theme', 'dark');
+    else root.removeAttribute('data-theme');
+    if (persist) saveTheme(activeTheme);
+    syncThemeButton();
+    showShots(activeLang, activeTheme);
   }
 
   function setVersion() {
@@ -339,12 +374,14 @@
   }
 
   function translate(lang) {
+    activeLang = lang;
     root.setAttribute('lang', lang);
     textEls.forEach(function (t) { t.el.innerHTML = fill(text(t.key, lang, t.en)); });
     attrEls.forEach(function (t) { t.el.setAttribute(t.attr, text(t.key, lang, t.en)); });
     setVersion();
     markButtons(lang);
-    showShots(lang);
+    syncThemeButton();
+    showShots(lang, activeTheme);
   }
 
   function storedLang() {
@@ -482,13 +519,21 @@
 
   /* Init */
   if (onEsRoute) {
+    activeLang = 'es';
     root.setAttribute('lang', 'es');
     setVersion();
     markButtons('es');
-    showShots('es');
+    applyTheme(activeTheme, false);
     applyMacShortcuts();
   } else {
     translate(initialLang());
+  }
+
+  var themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) {
+    themeBtn.addEventListener('click', function () {
+      applyTheme(activeTheme === 'dark' ? 'light' : 'dark', true);
+    });
   }
 
   [].forEach.call(document.querySelectorAll('.lang [data-lang]'), function (b) {

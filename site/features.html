@@ -26,6 +26,7 @@
 <meta name="twitter:description" content="Explore everything Mindy does in plain language: unified inbox, quick organization, rules, signatures, safe replies, private contacts, tracker blocking, and themes." data-i18n-content="ft.desc">
 <meta name="twitter:image" content="https://mindy.email/video/mindy-tour-poster-en.png">
 <link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -77,6 +78,10 @@
       <button type="button" data-lang="en" aria-pressed="true" lang="en">EN</button>
       <button type="button" data-lang="es" aria-pressed="false" lang="es">ES</button>
     </div>
+    <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false" aria-label="Switch to dark mode" title="Switch to dark mode" data-i18n-aria-label="theme.toDark">
+      <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+    </button>
     <a class="btn primary hdr-dl desk" href="/download" data-i18n="nav.download">Download</a>
   </div>
 </header>
@@ -111,7 +116,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/unified">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/unified-en-dark.png">
             <img src="shots/features/unified-en-light.png" width="1300" height="940" loading="lazy" alt="Unified inbox message list showing a colored account badge next to each email." data-i18n-alt="ft.b1.c1.alt">
           </picture>
         </figure>
@@ -123,7 +127,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/folders">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/folders-en-dark.png">
             <img src="shots/features/folders-en-light.png" width="1400" height="1041" loading="lazy" alt="Mindy sidebar showing Favorites quick views (All inboxes, Unread, Flagged), collapsible sidebar toggle, and account folders." data-i18n-alt="ft.b1.c2.alt">
           </picture>
         </figure>
@@ -142,7 +145,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/multiselect">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/multiselect-en-dark.png">
             <img src="shots/features/multiselect-en-light.png" width="940" height="880" loading="lazy" alt="Message list with multiple emails selected, quick filters (All, Unread, Flagged), and batch action buttons." data-i18n-alt="ft.b2.c1.alt">
           </picture>
         </figure>
@@ -150,11 +152,10 @@
       <div class="feat-row flip">
         <div class="copy">
           <h3 data-i18n="ft.b2.c2.h3">Right-click for instant actions</h3>
-          <p data-i18n="ft.b2.c2.p">Reply, forward, flag, mark unread, move to any folder or account, export, or delete right from the list. Hovering also reveals a quick delete button.</p>
+          <p data-i18n="ft.b2.c2.p">Reply, forward, flag, mark unread, move to any folder or account, export, or delete right from the list. Hovering also reveals a quick delete button and a ⋮ actions menu.</p>
         </div>
         <figure class="frame">
           <picture data-shot="features/contextmenu">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/contextmenu-en-dark.png">
             <img src="shots/features/contextmenu-en-light.png" width="940" height="1040" loading="lazy" alt="Right-click context menu on a message showing reply, forward, flag, mark unread, move, export, and delete." data-i18n-alt="ft.b2.c2.alt">
           </picture>
         </figure>
@@ -166,7 +167,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/undo">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/undo-en-dark.png">
             <img src="shots/features/undo-en-light.png" width="1400" height="544" loading="lazy" alt="Undo notification bar at the bottom of Mindy with an Undo button after moving or deleting a message." data-i18n-alt="ft.b2.c3.alt">
           </picture>
         </figure>
@@ -185,7 +185,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/rule-create">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/rule-create-en-dark.png">
             <img src="shots/features/rule-create-en-light.png" width="1400" height="1000" loading="lazy" alt="Mindy Settings showing the Create new rule form filled in with rule name, conditions, and actions." data-i18n-alt="ft.b8.c1.alt">
           </picture>
         </figure>
@@ -193,11 +192,10 @@
       <div class="feat-row flip">
         <div class="copy">
           <h3 data-i18n="ft.b8.c2.h3">Create custom signatures</h3>
-          <p data-i18n="ft.b8.c2.p">Build formatted signatures for each account, choose separate defaults for new messages and replies, and optimize embedded images.</p>
+          <p data-i18n="ft.b8.c2.p">Build visual or HTML signatures for each account, choose separate defaults for new messages and replies, and keep images saved locally.</p>
         </div>
         <figure class="frame">
           <picture data-shot="features/signatures">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/signatures-en-dark.png">
             <img src="shots/features/signatures-en-light.png" width="1400" height="1000" loading="lazy" alt="Mindy Settings under Composing showing custom signatures, default signature selectors for new messages and replies, and sender identities." data-i18n-alt="ft.b8.c2.alt">
           </picture>
         </figure>
@@ -209,7 +207,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/cross-move">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/cross-move-en-dark.png">
             <img src="shots/features/cross-move-en-light.png" width="1400" height="1120" loading="lazy" alt="Unified inbox right-click Move to menu showing folders across two different email accounts." data-i18n-alt="ft.b8.c3.alt">
           </picture>
         </figure>
@@ -228,7 +225,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/threads">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/threads-en-dark.png">
             <img src="shots/features/threads-en-light.png" width="1400" height="1040" loading="lazy" alt="Message reader showing a grouped conversation thread with multiple replies." data-i18n-alt="ft.b3.c1.alt">
           </picture>
         </figure>
@@ -236,11 +232,10 @@
       <div class="feat-row flip">
         <div class="copy">
           <h3 data-i18n="ft.b3.c2.h3">Adaptive toolbar, print &amp; save</h3>
-          <p data-i18n="ft.b3.c2.p">Buttons fit your window and tuck into ··· when space is tight. Press {print} to print or save as PDF, export as .eml, or open mailto: links and saved .eml files directly in Mindy.</p>
+          <p data-i18n="ft.b3.c2.p">Buttons fit your window and tuck into ⋮ when space is tight. Press {print} to print or save as PDF, export as .eml, or open mailto: links and saved .eml files directly in Mindy.</p>
         </div>
         <figure class="frame">
           <picture data-shot="features/toolbar">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/toolbar-en-dark.png">
             <img src="shots/features/toolbar-en-light.png" width="1120" height="680" loading="lazy" alt="Adaptive message toolbar with overflow menu showing Print, Save as PDF, and Export options." data-i18n-alt="ft.b3.c2.alt">
           </picture>
         </figure>
@@ -259,7 +254,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/reply">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/reply-en-dark.png">
             <img src="shots/features/reply-en-light.png" width="1360" height="1040" loading="lazy" alt="Inline reply editor open below the message being read, with sender identity selector and signature." data-i18n-alt="ft.b4.c1.alt">
           </picture>
         </figure>
@@ -271,7 +265,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/undosend">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/undosend-en-dark.png">
             <img src="shots/features/undosend-en-light.png" width="1200" height="520" loading="lazy" alt="Sending toast notification with a 5-second Undo send button." data-i18n-alt="ft.b4.c2.alt">
           </picture>
         </figure>
@@ -290,7 +283,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/search">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/search-en-dark.png">
             <img src="shots/features/search-en-light.png" width="880" height="940" loading="lazy" alt="Global search bar showing matching emails from multiple accounts in one list." data-i18n-alt="ft.b5.c1.alt">
           </picture>
         </figure>
@@ -302,7 +294,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/contacts">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/contacts-en-dark.png">
             <img src="shots/features/contacts-en-light.png" width="1240" height="960" loading="lazy" alt="Mindy local address book showing contact details, groups, notes, and import/export options." data-i18n-alt="ft.b5.c2.alt">
           </picture>
         </figure>
@@ -321,7 +312,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/privacy">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/privacy-en-dark.png">
             <img src="shots/features/privacy-en-light.png" width="1360" height="760" loading="lazy" alt="Message privacy banner showing blocked images, blocked detected trackers, and verified sender status." data-i18n-alt="ft.b6.c1.alt">
           </picture>
         </figure>
@@ -333,7 +323,6 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/linkwarn">
-            <source media="(prefers-color-scheme: dark)" srcset="shots/features/linkwarn-en-dark.png">
             <img src="shots/features/linkwarn-en-light.png" width="1000" height="478" loading="lazy" alt="Suspicious link confirmation dialog showing the real destination URL before opening." data-i18n-alt="ft.b6.c2.alt">
           </picture>
         </figure>
@@ -351,7 +340,6 @@
       </div>
       <figure class="frame feat-wide">
         <picture data-shot="features/themes">
-          <source media="(prefers-color-scheme: dark)" srcset="shots/features/themes-en-dark.png">
           <img src="shots/features/themes-en-light.png" width="2240" height="1120" loading="lazy" alt="Mindy appearance settings showing Light, Dark, Aire, Brisa, and Cristal themes." data-i18n-alt="ft.b7.c1.alt">
         </picture>
       </figure>
