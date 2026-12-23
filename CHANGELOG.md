@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Larger, cleaner email row actions:** removed the cramped `⋮` button from message and conversation rows (all row actions remain available via right-click context menu) and enlarged the remaining **Star** and **Delete** buttons to 28×28 px side-by-side below the date without overlapping subject or snippet text.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added

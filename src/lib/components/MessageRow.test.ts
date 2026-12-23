@@ -215,14 +215,14 @@ describe("MessageRow quick delete button", () => {
   });
 });
 
-describe("MessageRow more actions button", () => {
-  it("renders a more-actions button in the action cell and calls onmore without triggering row navigation", async () => {
+describe("MessageRow action cell and context menu", () => {
+  it("renders only Star and Delete buttons (no .more-btn) and triggers oncontext on right-click", async () => {
     const onpress = vi.fn();
     const onchoose = vi.fn();
     const onopenwindow = vi.fn();
+    const oncontext = vi.fn();
     const ontoggleflag = vi.fn();
     const ondelete = vi.fn();
-    const onmore = vi.fn();
     const { container } = render(MessageRow, {
       props: {
         message: makeRow(),
@@ -236,28 +236,28 @@ describe("MessageRow more actions button", () => {
         onpress,
         onchoose,
         onopenwindow,
-        oncontext: () => {},
+        oncontext,
         ontoggleflag,
         ondelete,
-        onmore,
       },
     });
+    const row = within(container).getByRole("row");
     const cells = within(container).getAllByRole("gridcell");
     expect(cells).toHaveLength(2);
-    const moreBtn = within(cells[1]).getByRole("button", { name: "Actions for Anulación de cobro duplicado" });
-    expect(moreBtn.getAttribute("aria-haspopup")).toBe("menu");
-    expect(moreBtn.getAttribute("title")).toBe("More actions");
-    expect(moreBtn.getAttribute("tabindex")).toBe("-1");
-    expect(moreBtn.classList.contains("more-btn")).toBe(true);
+    expect(container.querySelector(".more-btn")).toBeNull();
 
-    await fireEvent.pointerDown(moreBtn, { button: 0, isPrimary: true });
-    await fireEvent.click(moreBtn);
-    await fireEvent.dblClick(moreBtn);
+    const actionButtons = within(cells[1]).getAllByRole("button");
+    expect(actionButtons).toHaveLength(2);
+    expect(within(cells[1]).getByRole("button", { name: "Flag" })).toBeTruthy();
+    expect(within(cells[1]).getByRole("button", { name: "Delete message" })).toBeTruthy();
 
-    expect(onmore).toHaveBeenCalledTimes(1);
+    await fireEvent.click(within(cells[1]).getByRole("button", { name: "Flag" }));
+    expect(ontoggleflag).toHaveBeenCalledTimes(1);
+
+    await fireEvent.contextMenu(row, { clientX: 50, clientY: 60 });
+    expect(oncontext).toHaveBeenCalledTimes(1);
     expect(onpress).not.toHaveBeenCalled();
     expect(onchoose).not.toHaveBeenCalled();
-    expect(ontoggleflag).not.toHaveBeenCalled();
     expect(ondelete).not.toHaveBeenCalled();
     expect(onopenwindow).not.toHaveBeenCalled();
   });

@@ -590,10 +590,6 @@
               oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
               ontoggleflag={() => void mail.toggleFlagged([m.id])}
               ondelete={() => void mail.requestDelete([m.id])}
-              onmore={(event) => {
-                const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-                mail.openMenu({ x: rect.right, y: rect.bottom }, m.id);
-              }}
             />
           {:else}
             <MessageRow
@@ -613,10 +609,6 @@
               oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
               ontoggleflag={() => void mail.toggleFlagged([m.id])}
               ondelete={() => void mail.requestDelete([m.id])}
-              onmore={(event) => {
-                const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-                mail.openMenu({ x: rect.right, y: rect.bottom }, m.id);
-              }}
             />
           {/if}
         {/each}
