@@ -3,7 +3,105 @@ import { mergeAttributes, Node } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import { escapeHtml } from "#lib/format";
+import { needsHtmlMode, stripNonDataImages } from "#lib/signatures";
 import type { Signature } from "#lib/types";
+
+export interface RawSignatureBlockOptions {
+  resolve: (id: string) => string | null;
+}
+
+function rawHtmlToPlainText(html: string): string {
+  if (!html.trim()) return "";
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+  doc.querySelectorAll("tr").forEach((tr) => {
+    const cells = tr.querySelectorAll(":scope > td, :scope > th");
+    cells.forEach((cell, idx) => {
+      if (idx > 0 && (cell.textContent ?? "").trim()) {
+        cell.insertAdjacentText("beforebegin", " ");
+      }
+    });
+    tr.insertAdjacentText("afterend", "\n");
+  });
+  doc.querySelectorAll("p, div, li, h1, h2, h3, h4, h5, h6, blockquote").forEach((el) => {
+    el.insertAdjacentText("afterend", "\n");
+  });
+  return (doc.body.textContent ?? "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** Atomic block node for HTML-mode signatures (tables, inline styles) resolved from saved signatures only. */
+export const RawSignatureBlock = Node.create<RawSignatureBlockOptions>({
+  name: "rawSignatureBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  defining: true,
+  addOptions() {
+    return { resolve: () => null };
+  },
+  addAttributes() {
+    return {
+      signatureId: {
+        default: "",
+        parseHTML: (el) => el.getAttribute("data-mindy-signature") ?? "",
+        renderHTML: (attrs) => ({ "data-mindy-signature": String(attrs.signatureId ?? "") }),
+      },
+    };
+  },
+  parseHTML() {
+    return [
+      {
+        tag: "div[data-mindy-signature]",
+        priority: 60,
+        getAttrs: (el) => {
+          if (typeof el === "string") return false;
+          const id = el.getAttribute("data-mindy-signature") ?? "";
+          const html = this.options.resolve(id);
+          if (html === null || !needsHtmlMode(html)) return false;
+          return { signatureId: id };
+        },
+      },
+    ];
+  },
+  renderHTML({ node }) {
+    const id = String(node.attrs.signatureId ?? "");
+    const resolved = this.options.resolve(id);
+    const dom = document.createElement("div");
+    dom.setAttribute("data-mindy-signature", id);
+    if (resolved !== null) dom.innerHTML = resolved;
+    return dom;
+  },
+  renderText({ node }) {
+    const id = String(node.attrs.signatureId ?? "");
+    const resolved = this.options.resolve(id);
+    return resolved ? rawHtmlToPlainText(resolved) : "";
+  },
+  addNodeView() {
+    return ({ node }) => {
+      const dom = document.createElement("div");
+      const render = (currentNode: typeof node) => {
+        const id = String(currentNode.attrs.signatureId ?? "");
+        dom.setAttribute("data-mindy-signature", id);
+        dom.contentEditable = "false";
+        const resolved = this.options.resolve(id);
+        dom.innerHTML = resolved ? stripNonDataImages(resolved) : "";
+      };
+      render(node);
+      return {
+        dom,
+        update: (updatedNode) => {
+          if (updatedNode.type !== this.type) return false;
+          render(updatedNode);
+          return true;
+        },
+      };
+    };
+  },
+});
 
 /** Wraps the signature in the message so switching signatures can replace it. */
 export const SignatureBlock = Node.create({
@@ -209,22 +307,30 @@ export function composeHtml(signature: Signature | null, quote: string, bodyHtml
   return `${bodyHtml || "<p></p>"}${signature ? signatureBlockHtml(signature) : ""}${quote ? `<div data-mindy-quote>${quote}</div>` : ""}`;
 }
 
+function isSignatureNodeName(name: string): boolean {
+  return name === "signatureBlock" || name === "rawSignatureBlock";
+}
+
 /** Replaces the signature block in the editor (or inserts it above the quote); null removes it. */
 export function applySignature(editor: Editor, signature: Signature | null) {
-  const found: { block?: { from: number; to: number }; quoteAt?: number } = {};
+  const blocks: { from: number; to: number }[] = [];
+  let quoteAt: number | undefined;
   editor.state.doc.forEach((node, offset) => {
-    if (node.type.name === "signatureBlock" && !found.block) {
-      found.block = { from: offset, to: offset + node.nodeSize };
+    if (isSignatureNodeName(node.type.name)) {
+      blocks.push({ from: offset, to: offset + node.nodeSize });
     }
-    if (node.type.name === "quotedOriginal" && found.quoteAt === undefined) found.quoteAt = offset;
+    if (node.type.name === "quotedOriginal" && quoteAt === undefined) quoteAt = offset;
   });
   const html = signature ? signatureBlockHtml(signature) : "";
-  const chain = editor.chain();
-  if (found.block) {
-    if (html) chain.insertContentAt(found.block, html).run();
-    else chain.deleteRange(found.block).run();
+  let chain = editor.chain();
+  for (let i = blocks.length - 1; i >= 1; i--) {
+    chain = chain.deleteRange(blocks[i]);
+  }
+  if (blocks.length > 0) {
+    if (html) chain.insertContentAt(blocks[0], html).run();
+    else chain.deleteRange(blocks[0]).run();
   } else if (html) {
-    chain.insertContentAt(found.quoteAt ?? editor.state.doc.content.size, html).run();
+    chain.insertContentAt(quoteAt ?? editor.state.doc.content.size, html).run();
   }
 }
 

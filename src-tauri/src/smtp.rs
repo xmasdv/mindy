@@ -14,7 +14,7 @@ use crate::error::{AppError, AppResult, NetCause, invalid, not_found};
 use crate::identities::{self, Identity};
 use crate::imap::Credential;
 use crate::model::{Account, OutgoingMessage, Security};
-use crate::sanitize::sanitize_signature_html;
+use crate::sanitize::{sanitize_draft_body_html, sanitize_signature_html};
 
 fn parse_recipients(raw: &[String]) -> AppResult<Vec<Mailbox>> {
     raw.iter()
@@ -81,7 +81,7 @@ fn build_inner(
     if let Some(identity) = identity {
         identities::validate(identity)?;
     }
-    let body = prepare_body(outgoing);
+    let body = prepare_body(outgoing, draft);
     enforce_size_limit(files.iter().map(|f| f.bytes.len()).sum::<usize>() + body.inline_bytes())?;
     let from_address: lettre::Address = account.email.trim().parse().map_err(|_| {
         AppError::rejected(
@@ -216,7 +216,7 @@ impl PreparedBody {
     }
 }
 
-fn prepare_body(outgoing: &OutgoingMessage) -> PreparedBody {
+fn prepare_body(outgoing: &OutgoingMessage, draft: bool) -> PreparedBody {
     let html = outgoing
         .html
         .as_deref()
@@ -225,7 +225,11 @@ fn prepare_body(outgoing: &OutgoingMessage) -> PreparedBody {
     match html {
         None => PreparedBody::Plain(outgoing.body.clone()),
         Some(html) => {
-            let clean = sanitize_signature_html(html);
+            let clean = if draft {
+                sanitize_draft_body_html(html)
+            } else {
+                sanitize_signature_html(html)
+            };
             let text = html_to_text(&clean);
             let (clean, images) = extract_inline_images(&clean);
             PreparedBody::Html {
@@ -1309,5 +1313,29 @@ mod tests {
             ),
             "expected ATTACHMENTS_TOO_BIG, got {err:?}"
         );
+    }
+
+    #[test]
+    fn draft_body_keeps_signature_marker_while_sent_body_strips_it() {
+        let mut out = outgoing();
+        out.html = Some(r#"<p>Hello</p><div data-mindy-signature="sig-1"><p>Ana</p></div>"#.into());
+        let PreparedBody::Html {
+            html: draft_html, ..
+        } = prepare_body(&out, true)
+        else {
+            panic!("expected html body");
+        };
+        assert!(
+            draft_html.contains(r#"data-mindy-signature="sig-1""#),
+            "{draft_html}"
+        );
+
+        let PreparedBody::Html {
+            html: sent_html, ..
+        } = prepare_body(&out, false)
+        else {
+            panic!("expected html body");
+        };
+        assert!(!sent_html.contains("data-mindy-signature"), "{sent_html}");
     }
 }

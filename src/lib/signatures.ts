@@ -11,12 +11,44 @@ export const SIGNATURE_UNDO_SECONDS = 6;
 /** Quiet time after the last edit before a signature is saved. */
 export const SIGNATURE_AUTOSAVE_MS = 800;
 
+function isDataImageSrc(img: Element): boolean {
+  const src = (img.getAttribute("src") ?? "").trim().toLowerCase();
+  return src.startsWith("data:");
+}
+
+/**
+ * Strips any `<img>` whose `src` does not start with `data:` using the DOM,
+ * so previews and editor node views never fetch remote images.
+ */
+export function stripNonDataImages(html: string): string {
+  if (!html) return "";
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  let changed = false;
+  for (const img of doc.body.querySelectorAll("img")) {
+    if (!isDataImageSrc(img)) {
+      img.remove();
+      changed = true;
+    }
+  }
+  return changed ? doc.body.innerHTML : html;
+}
+
+/** True when the HTML contains any `<img>` whose `src` does not start with `data:`. */
+export function hasNonDataImage(html: string): boolean {
+  if (!html.trim()) return false;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const img of doc.body.querySelectorAll("img")) {
+    if (!isDataImageSrc(img)) return true;
+  }
+  return false;
+}
+
 /**
  * HTML for a card preview: remote images are dropped (a preview must not
  * fetch anything); inline `data:` images stay.
  */
 export function previewHtml(html: string): string {
-  return html.replace(/<img\b[^>]*>/gi, (tag) => (/\bsrc\s*=\s*["']?\s*data:/i.test(tag) ? tag : ""));
+  return stripNonDataImages(html);
 }
 
 export type AutosaveState = "idle" | "pending" | "saving" | "saved" | "error";
@@ -139,4 +171,24 @@ export function remoteImageUrls(html: string): string[] {
     if (/^https?:\/\//i.test(src)) urls.add(src);
   }
   return [...urls];
+}
+
+/**
+ * True when signature HTML uses structures or inline styles that the
+ * visual TipTap editor would flatten or strip (tables, inline styles, custom divs/spans/headings).
+ */
+export function needsHtmlMode(html: string): boolean {
+  if (!html.trim()) return false;
+  return /<(?:table|thead|tbody|tfoot|tr|td|th|colgroup|col|div|span|h[1-6]|hr|pre|center|font)\b/i.test(html)
+    || /\bstyle\s*=/i.test(html);
+}
+
+/**
+ * True when plain text pasted into the visual editor looks like raw HTML
+ * markup (e.g. a signature table or styled block) rather than ordinary prose.
+ */
+export function looksLikeHtmlMarkup(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("<") || !trimmed.includes(">")) return false;
+  return /^(?:<!--[\s\S]*?-->\s*)*<(?:!doctype|html|body|table|thead|tbody|tfoot|tr|td|th|div|span|p|a|img|br|hr|ul|ol|li|strong|em|b|i|u|h[1-6]|font|center|style)\b[^>]*>/i.test(trimmed);
 }

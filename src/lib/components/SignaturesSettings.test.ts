@@ -76,4 +76,104 @@ describe("signature sheet", () => {
     expect(save.mock.calls[1][1]).toEqual([remote]);
     await tick();
   });
+
+  it("opens the editor when clicking anywhere on a signature card (including preview) while keeping the menu button separate", async () => {
+    const user = userEvent.setup();
+    const { container } = render(SignaturesSettings);
+    const preview = container.querySelector(".preview") as HTMLElement;
+    expect(getComputedStyle(preview).pointerEvents).not.toBe("none");
+    await user.click(preview);
+    expect(await screen.findByRole("dialog", { name: "Edit signature", hidden: true })).toBeTruthy();
+  });
+
+  it("shows inline undo feedback inside Settings when a signature is deleted and restores it on Undo", async () => {
+    const user = userEvent.setup();
+    const { container } = render(SignaturesSettings);
+    await user.click(screen.getByRole("button", { name: "Actions for Work" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    expect(screen.queryByRole("button", { name: "Work" })).toBeNull();
+    const undoRow = await within(container).findByRole("status");
+    expect(undoRow.textContent).toContain("Deleted “Work”");
+    await user.click(within(undoRow).getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("button", { name: "Work" })).toBeTruthy();
+  });
+
+  it("blocks closing on Done when name is empty, shows need-name warning, and focuses the name input", async () => {
+    const user = userEvent.setup();
+    render(SignaturesSettings);
+    await user.click(screen.getByRole("button", { name: /New signature/ }));
+    const dialog = await screen.findByRole("dialog", { name: "New signature", hidden: true });
+    await user.click(within(dialog).getByRole("button", { name: "Done", hidden: true }));
+    expect(screen.getByRole("dialog", { name: "New signature", hidden: true })).toBeTruthy();
+    expect(within(dialog).getByRole("alert").textContent).toContain("Add a name to save");
+    expect(document.activeElement).toBe(within(dialog).getByRole("textbox", { name: "Name", hidden: true }));
+  });
+
+  it("renders table HTML in card preview, opens it in HTML mode without TipTap flattening, and saves raw HTML", async () => {
+    const tableHtml = '<table cellpadding="0" style="color:red"><tbody><tr><td>Ana</td></tr></tbody></table>';
+    mail.prefs.signatures = [{ id: "s1", name: "TableSig", html: tableHtml }];
+    const save = vi.spyOn(api, "saveSignature").mockImplementation(async (s) => ({ ...s }) as SavedSignature);
+    const user = userEvent.setup();
+    const { container } = render(SignaturesSettings);
+    expect(container.querySelector(".preview table")).not.toBeNull();
+    expect(container.querySelector(".preview")?.textContent).not.toContain("<table");
+
+    await user.click(screen.getByRole("button", { name: "TableSig" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
+    const htmlBox = within(dialog).getByRole("textbox", { name: "HTML", hidden: true }) as HTMLTextAreaElement;
+    expect(htmlBox.value).toBe(tableHtml);
+    await user.click(within(dialog).getByRole("button", { name: "Done", hidden: true }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    expect(save).not.toHaveBeenCalled();
+
+    // Editing in HTML mode saves the raw table HTML directly.
+    await user.click(screen.getByRole("button", { name: "TableSig" }));
+    const dialog2 = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
+    const htmlBox2 = within(dialog2).getByRole("textbox", { name: "HTML", hidden: true }) as HTMLTextAreaElement;
+    await user.clear(htmlBox2);
+    await user.type(htmlBox2, "<table><tr><td>Bob</td></tr></table>");
+    await user.click(within(dialog2).getByRole("button", { name: "Done", hidden: true }));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0].html).toBe("<table><tr><td>Bob</td></tr></table>");
+  });
+
+  it("detects plain-text HTML markup pasted in Visual mode and switches to HTML mode with that content", async () => {
+    const user = userEvent.setup();
+    render(SignaturesSettings);
+    await user.click(screen.getByRole("button", { name: /New signature/ }));
+    const dialog = await screen.findByRole("dialog", { name: "New signature", hidden: true });
+    const visualBox = within(dialog).getByRole("textbox", { name: "Signature", hidden: true });
+    const pasted = '<table style="border:0"><tr><td>Bob</td></tr></table>';
+    const dt = new DataTransfer();
+    dt.setData("text/plain", pasted);
+    visualBox.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    const htmlBox = (await within(dialog).findByRole("textbox", { name: "HTML", hidden: true })) as HTMLTextAreaElement;
+    expect(htmlBox.value).toBe(pasted);
+  });
+
+  it("disables Visual mode for a table signature and for HTML with a remote image, and enables it for plain formatted HTML", async () => {
+    const user = userEvent.setup();
+    mail.prefs.signatures = [
+      { id: "tbl", name: "TableSig", html: "<table><tr><td>Ana</td></tr></table>" },
+      { id: "rem", name: "RemoteImgSig", html: '<p>Hi <img src="https://evil.example/a.png"></p>' },
+      { id: "plain", name: "PlainSig", html: "<p><strong>Ana</strong></p>" },
+    ];
+    render(SignaturesSettings);
+
+    await user.click(screen.getByRole("button", { name: "TableSig" }));
+    let dialog = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
+    expect((within(dialog).getByRole("button", { name: "Visual", hidden: true }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Done", hidden: true }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "RemoteImgSig" }));
+    dialog = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
+    expect((within(dialog).getByRole("button", { name: "Visual", hidden: true }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Done", hidden: true }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "PlainSig" }));
+    dialog = await screen.findByRole("dialog", { name: "Edit signature", hidden: true });
+    expect((within(dialog).getByRole("button", { name: "Visual", hidden: true }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });

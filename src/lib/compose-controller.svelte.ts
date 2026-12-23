@@ -184,6 +184,20 @@ export class ComposeController {
       this.editorReady = true;
     });
 
+    // Refresh saved signatures when a standalone compose window regains focus.
+    const onWindowFocus = this.windowMode && typeof window !== "undefined"
+      ? () => {
+          void mail.loadSignatures().then(() => {
+            if (!alive) return;
+            if (this.signatureId && !mail.prefs.signatures.some((s) => s.id === this.signatureId)) {
+              this.signatureId = "";
+              if (this.editor) applySignature(this.editor, null);
+            }
+          });
+        }
+      : null;
+    if (onWindowFocus) window.addEventListener("focus", onWindowFocus);
+
     // Files dropped on the window arrive as paths (best effort; Tauri only).
     let unlisten: (() => void) | undefined;
     if (isTauri) {
@@ -203,6 +217,7 @@ export class ComposeController {
     }
     return () => {
       alive = false;
+      if (onWindowFocus) window.removeEventListener("focus", onWindowFocus);
       if (this.inline) {
         mail.composer.setInlineCloser(null);
         // The reader went away (message deleted, folder changed): keep the work in the server draft.

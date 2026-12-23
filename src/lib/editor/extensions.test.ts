@@ -2,13 +2,20 @@
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it } from "vitest";
-import { QuotedOriginal, SignatureBlock, composeHtml, hasQuotedOriginal, inlineImageBytes, removeQuotedOriginal, sanitizePastedHtml } from "./extensions";
+import { QuotedOriginal, RawSignatureBlock, SignatureBlock, applySignature, composeHtml, hasQuotedOriginal, inlineImageBytes, removeQuotedOriginal, sanitizePastedHtml } from "./extensions";
+import type { Signature } from "#lib/types";
 
-function createEditor(content: string): Editor {
+function createEditor(content: string, signatures: Signature[] = []): Editor {
+  const byId = new Map(signatures.map((s) => [s.id, s.html]));
   return new Editor({
     element: document.createElement("div"),
     content,
-    extensions: [StarterKit, SignatureBlock, QuotedOriginal],
+    extensions: [
+      StarterKit,
+      RawSignatureBlock.configure({ resolve: (id) => byId.get(id) ?? null }),
+      SignatureBlock,
+      QuotedOriginal,
+    ],
   });
 }
 
@@ -33,6 +40,120 @@ describe("quotedOriginal helpers", () => {
     const ed = createEditor("<p>Hello</p>");
     expect(hasQuotedOriginal(ed)).toBe(false);
     expect(removeQuotedOriginal(ed)).toBe(false);
+    ed.destroy();
+  });
+});
+
+describe("RawSignatureBlock", () => {
+  const tableHtml = '<table cellpadding="4" style="color: rgb(10, 20, 30); border-collapse: collapse"><tbody><tr><td><strong>Ana</strong></td><td>CTO</td></tr><tr><td>Acme<br>Corp</td><td></td></tr></tbody></table>';
+  const rawSig: Signature = { id: "raw1", name: "Table sig", html: tableHtml };
+  const ordinarySig: Signature = { id: "ord1", name: "Simple sig", html: "<p>Best,<br>Ana</p>" };
+
+  it("preserves table markup, cellpadding, and inline styles in getHTML() and yields readable plain text in getText()", () => {
+    const ed = createEditor(composeHtml(rawSig, "<p>Quote</p>"), [rawSig]);
+    const html = ed.getHTML();
+    expect(html).toContain("<table");
+    expect(html).toContain('cellpadding="4"');
+    expect(html).toContain("color: rgb(10, 20, 30)");
+    expect(html).toContain("border-collapse: collapse");
+
+    const text = ed.getText();
+    expect(text).toContain("Ana CTO");
+    expect(text).toContain("Acme\nCorp");
+
+    const domSig = ed.view.dom.querySelector('[data-mindy-signature="raw1"]');
+    expect(domSig?.getAttribute("contenteditable")).toBe("false");
+    ed.destroy();
+  });
+
+  it("switches ordinary -> raw -> none -> raw -> ordinary without leaving two signatures", () => {
+    const sigs = [ordinarySig, rawSig];
+    const ed = createEditor(composeHtml(ordinarySig, "<p>Quote</p>"), sigs);
+    const countSigs = () => (ed.getHTML().match(/data-mindy-signature=/g) ?? []).length;
+
+    expect(countSigs()).toBe(1);
+    expect(ed.getHTML()).toContain("Best,");
+
+    applySignature(ed, rawSig);
+    expect(countSigs()).toBe(1);
+    expect(ed.getHTML()).toContain("<table");
+    expect(ed.getHTML()).not.toContain("Best,");
+    expect(ed.getHTML()).toContain("data-mindy-quote");
+
+    applySignature(ed, null);
+    expect(countSigs()).toBe(0);
+    expect(ed.getHTML()).not.toContain("<table");
+    expect(ed.getHTML()).toContain("data-mindy-quote");
+
+    applySignature(ed, rawSig);
+    expect(countSigs()).toBe(1);
+    expect(ed.getHTML()).toContain("<table");
+    expect(ed.getHTML()).toContain("data-mindy-quote");
+
+    applySignature(ed, ordinarySig);
+    expect(countSigs()).toBe(1);
+    expect(ed.getHTML()).toContain("Best,");
+    expect(ed.getHTML()).not.toContain("<table");
+    ed.destroy();
+  });
+
+  it("never injects untrusted inner markup from the parsed document for known or unknown ids", () => {
+    const hostileKnown = '<div data-mindy-signature="raw1"><table><tbody><tr><td><img src="x" onerror="alert(1)"><img src="https://tracker.example/p.png">Evil</td></tr></tbody></table></div>';
+    const edKnown = createEditor(hostileKnown, [rawSig]);
+    expect(edKnown.view.dom.innerHTML).not.toContain("onerror");
+    expect(edKnown.view.dom.innerHTML).not.toContain("tracker.example");
+    expect(edKnown.view.dom.innerHTML).not.toContain("Evil");
+    expect(edKnown.getHTML()).not.toContain("onerror");
+    expect(edKnown.getHTML()).not.toContain("tracker.example");
+    expect(edKnown.getHTML()).not.toContain("Evil");
+    expect(edKnown.getHTML()).toContain("Ana");
+    edKnown.destroy();
+
+    const hostileUnknown = '<div data-mindy-signature="unknown"><table><tbody><tr><td><img src="x" onerror="alert(1)"><img src="https://tracker.example/p.png">Evil</td></tr></tbody></table></div>';
+    const edUnknown = createEditor(hostileUnknown, [rawSig]);
+    expect(edUnknown.view.dom.innerHTML).not.toContain("onerror");
+    expect(edUnknown.getHTML()).not.toContain("onerror");
+    expect(edUnknown.getHTML()).not.toContain("<table");
+    edUnknown.destroy();
+  });
+
+  it("keeps ordinary signatures editable inline and serialising as before", () => {
+    const ed = createEditor(composeHtml(ordinarySig, ""), [ordinarySig]);
+    const domSig = ed.view.dom.querySelector('[data-mindy-signature="ord1"]');
+    expect(domSig?.getAttribute("contenteditable")).not.toBe("false");
+    expect(ed.getHTML()).toContain('<div data-mindy-signature="ord1"><p>Best,<br>Ana</p></div>');
+    ed.destroy();
+  });
+
+  it("ignores untrusted attrs and raw html on inserted rawSignatureBlock nodes", () => {
+    const ed = createEditor("<p>Body</p>", [rawSig]);
+    ed.commands.insertContent({
+      type: "rawSignatureBlock",
+      attrs: { signatureId: '"><img src=x onerror=alert(1)>', html: "<script>alert(1)</script>" },
+    });
+    expect(ed.view.dom.querySelector("script")).toBeNull();
+    expect(ed.view.dom.querySelector("img[onerror]")).toBeNull();
+    ed.destroy();
+  });
+
+  it("strips onclick and flattens table when setting content to an ordinary signature id wrapping a table", () => {
+    const ed = createEditor('<div data-mindy-signature="ord1"><table style="position:fixed"><tr><td onclick="alert(1)">Cell</td></tr></table></div>', [ordinarySig]);
+    expect(ed.view.dom.querySelector("[onclick]")).toBeNull();
+    expect(ed.getHTML()).not.toContain("<table");
+    expect(ed.getHTML()).toContain("Cell");
+    ed.destroy();
+  });
+
+  it("strips non-data images from the composer DOM while keeping them in getHTML()", () => {
+    const remoteSig: Signature = {
+      id: "rem1",
+      name: "Remote",
+      html: '<table><tr><td><img src="https://evil.example/beacon.png"><img src="data:image/png;base64,AAAA"></td></tr></table>',
+    };
+    const ed = createEditor(composeHtml(remoteSig, ""), [remoteSig]);
+    expect(ed.view.dom.innerHTML).not.toContain("evil.example");
+    expect(ed.view.dom.innerHTML).toContain("data:image/png;base64,AAAA");
+    expect(ed.getHTML()).toContain("https://evil.example/beacon.png");
     ed.destroy();
   });
 });

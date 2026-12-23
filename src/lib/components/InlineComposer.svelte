@@ -140,7 +140,7 @@
     {/if}
 
     {#if c.editorReady}
-      <RichTextEditor flush hideQuote={!editQuote} showToolbar={showFormat} content={c.initialContent} label={t("compose.bodyLabel")} pickImage={api.pickInlineImage} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)} />
+      <RichTextEditor flush hideQuote={!editQuote} showToolbar={showFormat} content={c.initialContent} label={t("compose.bodyLabel")} pickImage={api.pickInlineImage} resolveSignature={(id) => mail.prefs.signatures.find((s) => s.id === id)?.html ?? null} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)} />
       {#if editQuote && hasQuote}
         <div class="orig-actions">
           <button class="lnk" type="button" onclick={() => { removeQuotedOriginal(c.editor); c.editor?.commands.focus(); }}>{t("compose.inline.removeOriginal")}</button>

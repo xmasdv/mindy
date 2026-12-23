@@ -806,4 +806,87 @@ describe("composer Tab path and quoted original removal", () => {
       expect((within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement).disabled).toBe(true);
     });
   }, 15_000);
+
+  it("always shows the signature picker in window composer even with no signatures, and refreshes on window focus", async () => {
+    mail.prefs.signatures = [];
+    const loadSpy = vi.spyOn(mail, "loadSignatures").mockImplementation(async () => {
+      mail.prefs.signatures = [{ id: "s2", name: "Personal", html: "<p>Me</p>" }];
+    });
+    const user = userEvent.setup();
+    render(ComposerTestHost, { draft: emptyDraft("a") });
+    const dialog = await screen.findByRole("main", { name: "New message", hidden: true });
+    await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
+
+    const picker = within(dialog).getByRole("button", { name: /Signature/ });
+    expect(picker.textContent).toContain("No signature");
+    await user.click(picker);
+    expect(await screen.findByRole("option", { name: "No signatures saved (Settings → Signatures)" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(loadSpy).toHaveBeenCalledOnce());
+    await user.click(picker);
+    expect(await screen.findByRole("option", { name: "Personal" })).toBeTruthy();
+  });
+
+  it("preserves raw HTML table signatures when composing, switching, and sending", async () => {
+    vi.useFakeTimers();
+    try {
+      const tableHtml = '<table cellpadding="4" style="color: rgb(10, 20, 30)"><tbody><tr><td><strong>Ana</strong></td><td>CTO</td></tr></tbody></table>';
+      mail.prefs.signatures = [
+        { id: "ord", name: "Simple", html: "<p>ORD-SIG</p>" },
+        { id: "raw", name: "Brand Table", html: tableHtml },
+      ];
+      mail.prefs.signatureDefaults = { a: "ord" };
+      const sendSpy = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(ComposerTestHost, { draft: { ...emptyDraft("a"), to: "bob@example.com", subject: "Hi" } });
+      const dialog = await screen.findByRole("main", { name: "New message", hidden: true });
+      const textbox = await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
+      expect(textbox.textContent).toContain("ORD-SIG");
+
+      const picker = within(dialog).getByRole("button", { name: /Signature/ });
+      await user.click(picker);
+      await user.click(await screen.findByRole("option", { name: "Brand Table" }));
+      expect(textbox.querySelector("table")).toBeTruthy();
+      expect(textbox.querySelector('[data-mindy-signature="raw"]')?.getAttribute("contenteditable")).toBe("false");
+      expect(textbox.textContent).not.toContain("ORD-SIG");
+
+      await user.click(picker);
+      await user.click(await screen.findByRole("option", { name: "No signature" }));
+      expect(textbox.querySelector("table")).toBeNull();
+
+      await user.click(picker);
+      await user.click(await screen.findByRole("option", { name: "Brand Table" }));
+      expect(textbox.querySelector("table")).toBeTruthy();
+
+      await user.click(within(dialog).getByRole("button", { name: "Send", hidden: true }));
+      await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+      expect(sendSpy).toHaveBeenCalledOnce();
+      const content = sendSpy.mock.calls[0][2] as { html: string; text: string };
+      expect(content.html).toContain("<table");
+      expect(content.html).toContain('cellpadding="4"');
+      expect(content.html).toContain("color: rgb(10, 20, 30)");
+      expect(content.text).toContain("Ana CTO");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("removes the signature block from the editor when the active signature is deleted before window focus", async () => {
+    mail.prefs.signatures = [{ id: "s1", name: "Work", html: "<p>SIG-DELETED</p>" }];
+    mail.prefs.signatureDefaults = { a: "s1" };
+    const loadSpy = vi.spyOn(mail, "loadSignatures").mockImplementation(async () => {
+      mail.prefs.signatures = [];
+    });
+    render(ComposerTestHost, { draft: emptyDraft("a") });
+    const dialog = await screen.findByRole("main", { name: "New message", hidden: true });
+    const textbox = await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
+    expect(textbox.textContent).toContain("SIG-DELETED");
+
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(loadSpy).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(textbox.textContent).not.toContain("SIG-DELETED"));
+    expect(textbox.querySelector('[data-mindy-signature="s1"]')).toBeNull();
+  });
 });

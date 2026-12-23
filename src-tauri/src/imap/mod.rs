@@ -39,7 +39,8 @@ pub use listing::{
 };
 pub(crate) use message::parsed_addresses;
 pub use message::{
-    fetch_raw, get_attachment, get_attachments, parse_message, remote_images_allowed,
+    fetch_raw, get_attachment, get_attachments, parse_draft_message, parse_message,
+    remote_images_allowed,
 };
 pub use mutations::{
     DeleteEffect, DeleteOutcome, DeleteResult, JunkKeywords, MoveError, MovePolicy, SpamStep,

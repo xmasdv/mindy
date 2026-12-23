@@ -220,9 +220,9 @@ If sending reports an error, delivery may still have succeeded. Check your Sent 
 
 Open **Settings → Composing**.
 
-1. Choose **New signature**, give it a **name** and compose its content in the rich-text editor, then **Save**. You can keep as many as you like and edit or delete them.
+1. Choose **New signature**, give it a **name** and compose its content in the **Visual** rich-text editor (or switch to **HTML** to paste or edit raw HTML such as table layouts; pasting HTML markup into the visual editor switches to HTML mode automatically, and **Visual** stays disabled while the HTML uses table/style layouts or remote images), then **Done**. Click any signature card (or its actions menu) to edit, duplicate, or delete it.
 2. Under **Default signature per account**, pick which signature each account adds to new messages and replies (or **No signature**).
-3. In the composer, use the **Signature** picker to switch or remove the signature for that message.
+3. In the composer, use the **Signature** picker to switch or remove the signature for that message (or see when no signatures are saved yet; open compose windows refresh their signature list when they regain focus and remove the active signature if it was deleted). Signatures created with HTML layouts (tables or inline styles) are inserted as a single block that cannot be edited inside the message—edit them in **Settings → Composing** instead.
 
 **Images in signatures.** Mindy makes signature images travel inside the message, so the recipient's mail client does not have to load them from the web (and does not block them):
 
