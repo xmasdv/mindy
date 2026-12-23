@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="ft.title">Meet Mindy inside — Features</title>
+<link rel="icon" type="image/png" href="mindy-icon.png">
+<meta name="description" content="Explore everything Mindy does in plain language: unified inbox, quick organization, safe replies, private contacts, tracker blocking, and themes." data-i18n-content="ft.desc">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="app-bar">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Mindy">
+      <img src="mindy-icon.png" width="28" height="28" alt="">
+      <span>Mindy</span>
+    </a>
+    <nav class="app-nav" aria-label="Pages" data-i18n-aria-label="nav.label">
+      <a href="/" data-i18n="pp.nav.home">Home</a>
+      <a href="/features" aria-current="page" data-i18n="nav.features">Features</a>
+      <a href="/privacy" data-i18n="nav.privacy">Privacy</a>
+      <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Source code</a>
+    </nav>
+    <div class="lang" role="group" aria-label="Language" data-i18n-aria-label="lang.label">
+      <button type="button" data-lang="en" aria-pressed="true" lang="en">EN</button>
+      <button type="button" data-lang="es" aria-pressed="false" lang="es">ES</button>
+    </div>
+    <a class="btn primary hdr-dl desk" href="/download" data-i18n="nav.download">Download</a>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="ft-hero" id="top" aria-labelledby="ft-title">
+    <div class="wrap">
+      <h1 id="ft-title" data-i18n="ft.h1">Meet Mindy inside</h1>
+      <p class="lede" data-i18n="ft.lede">Everything Mindy can do, explained in plain language — with real screenshots and a quick video tour.</p>
+      <nav class="jump-nav" aria-label="Feature sections" data-i18n-aria-label="ft.jump.label">
+        <a href="#tour" data-i18n="ft.jump.tour">Video tour</a>
+        <a href="#accounts" data-i18n="ft.jump.b1">All accounts</a>
+        <a href="#organize" data-i18n="ft.jump.b2">Organize</a>
+        <a href="#read" data-i18n="ft.jump.b3">Read</a>
+        <a href="#write" data-i18n="ft.jump.b4">Write &amp; reply</a>
+        <a href="#find" data-i18n="ft.jump.b5">Find</a>
+        <a href="#privacy" data-i18n="ft.jump.b6">Privacy</a>
+        <a href="#yours" data-i18n="ft.jump.b7">Make it yours</a>
+      </nav>
+    </div>
+  </section>
+
+  <section class="ft-tour" id="tour" aria-labelledby="tour-title">
+    <div class="wrap">
+      <h2 id="tour-title" data-i18n="ft.tour.h2">A 48-second tour</h2>
+      <p class="lede" data-i18n="ft.tour.lede">See how Mindy brings your accounts together, keeps trackers out, and saves you from mistakes.</p>
+      <div class="video-frame">
+        <video controls playsinline preload="metadata" poster="video/mindy-tour-poster.png" width="1280" height="720" aria-label="Mindy product tour video" data-i18n-aria-label="ft.tour.aria">
+          <source src="video/mindy-tour.mp4" type="video/mp4">
+          <p data-i18n="ft.tour.fallback">Your browser cannot play this video. You can <a href="video/mindy-tour.mp4">download the tour video</a> directly.</p>
+        </video>
+      </div>
+      <p class="video-cap" data-i18n="ft.tour.cap">Hosted right here on mindy.email — no YouTube, no cookies, and no tracking.</p>
+    </div>
+  </section>
+
+  <section class="ft-block" id="accounts" aria-labelledby="b1-title">
+    <div class="wrap">
+      <h2 id="b1-title" data-i18n="ft.b1.h2">All your accounts together</h2>
+      <p class="lede" data-i18n="ft.b1.lede">Personal Gmail, Outlook, iCloud, Yahoo, Microsoft 365 for work, or your own domain — side by side in one window.</p>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/unified">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/unified-en-dark.png">
+              <img src="shots/features/unified-en-light.png" width="1080" height="781" loading="lazy" alt="Unified inbox message list showing a colored account badge next to each email." data-i18n-alt="ft.b1.c1.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b1.c1.h3">Account badge on every message</h3>
+            <p data-i18n="ft.b1.c1.p">In All inboxes, every message shows a small colored badge so you know at a glance which account received it.</p>
+          </div>
+        </article>
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/folders">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/folders-en-dark.png">
+              <img src="shots/features/folders-en-light.png" width="1080" height="803" loading="lazy" alt="Mindy sidebar showing Favorites quick views (All inboxes, Unread, Flagged), collapsible sidebar toggle, and account folders." data-i18n-alt="ft.b1.c2.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b1.c2.h3">Favorites, folders, and moving across accounts</h3>
+            <p data-i18n="ft.b1.c2.p">Jump straight to built-in Favorites (All inboxes, Unread, Flagged), collapse the sidebar when you want more room, or move mail between folders — even from one account to another.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="ft-block" id="organize" aria-labelledby="b2-title">
+    <div class="wrap">
+      <h2 id="b2-title" data-i18n="ft.b2.h2">Organize in seconds</h2>
+      <p class="lede" data-i18n="ft.b2.lede">Clear your inbox fast without worrying about a wrong click.</p>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/multiselect">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/multiselect-en-dark.png">
+              <img src="shots/features/multiselect-en-light.png" width="940" height="880" loading="lazy" alt="Message list with multiple emails selected, quick filters (All, Unread, Flagged), and batch action buttons." data-i18n-alt="ft.b2.c1.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b2.c1.h3">Select many messages at once</h3>
+            <p data-i18n="ft.b2.c1.p">Check several emails or use quick filters (All, Unread, Flagged) to archive, move, mark as read, or delete in one step.</p>
+          </div>
+        </article>
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/contextmenu">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/contextmenu-en-dark.png">
+              <img src="shots/features/contextmenu-en-light.png" width="940" height="1040" loading="lazy" alt="Right-click context menu on a message showing reply, forward, flag, mark unread, move, export, and delete." data-i18n-alt="ft.b2.c2.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b2.c2.h3">Right-click for instant actions</h3>
+            <p data-i18n="ft.b2.c2.p">Reply, forward, flag, mark unread, move to any folder or account, export, or delete right from the list. Hovering also reveals a quick delete button.</p>
+          </div>
+        </article>
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/undo">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/undo-en-dark.png">
+              <img src="shots/features/undo-en-light.png" width="1080" height="420" loading="lazy" alt="Undo notification bar at the bottom of Mindy with an Undo button after moving or deleting a message." data-i18n-alt="ft.b2.c3.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b2.c3.h3">Undo any move or delete</h3>
+            <p data-i18n="ft.b2.c3.p">Deleted or moved the wrong email? Click Undo in the notice or press {undo} to bring it right back.</p>
+          </div>
+        </article>
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/rules">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/rules-en-dark.png">
+              <img src="shots/features/rules-en-light.png" width="1080" height="774" loading="lazy" alt="Mindy message rules settings showing automatic folder and organization rules." data-i18n-alt="ft.b2.c4.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b2.c4.h3">Automatic rules while Mindy is open</h3>
+            <p data-i18n="ft.b2.c4.p">Sort newsletters, receipts, or important senders into folders automatically as new mail arrives while Mindy is open.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="ft-block" id="read" aria-labelledby="b3-title">
+    <div class="wrap">
+      <h2 id="b3-title" data-i18n="ft.b3.h2">Read comfortably</h2>
+      <p class="lede" data-i18n="ft.b3.lede">Clean conversations, a separate window when you need it, and easy ways to save or print.</p>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/threads">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/threads-en-dark.png">
+              <img src="shots/features/threads-en-light.png" width="1080" height="802" loading="lazy" alt="Message reader showing a grouped conversation thread with multiple replies." data-i18n-alt="ft.b3.c1.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b3.c1.h3">Grouped conversations &amp; separate windows</h3>
+            <p data-i18n="ft.b3.c1.p">Follow replies in one clean thread, or pop any message out into its own window to read side by side.</p>
+          </div>
+        </article>
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/toolbar">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/toolbar-en-dark.png">
+              <img src="shots/features/toolbar-en-light.png" width="1080" height="656" loading="lazy" alt="Adaptive message toolbar with overflow menu showing Print, Save as PDF, and Export options." data-i18n-alt="ft.b3.c2.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b3.c2.h3">Adaptive toolbar, print &amp; save</h3>
+            <p data-i18n="ft.b3.c2.p">Buttons fit your window and tuck into ··· when space is tight. Press {print} to print or save as PDF, export as .eml, or open mailto: links and saved .eml files directly in Mindy.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="ft-block" id="write" aria-labelledby="b4-title">
+    <div class="wrap">
+      <h2 id="b4-title" data-i18n="ft.b4.h2">Write &amp; reply without fear</h2>
+      <p class="lede" data-i18n="ft.b4.lede">Reply right below the message you are reading, with a safety net if you change your mind.</p>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/reply">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/reply-en-dark.png">
+              <img src="shots/features/reply-en-light.png" width="1080" height="826" loading="lazy" alt="Inline reply editor open below the message being read, with sender identity selector and signature." data-i18n-alt="ft.b4.c1.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b4.c1.h3">Inline reply, signatures &amp; sender identities</h3>
+            <p data-i18n="ft.b4.c1.p">Read the original message while you type. Pick which address or alias to send from, and attach your signature automatically.</p>
+          </div>
+        </article>
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/undosend">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/undosend-en-dark.png">
+              <img src="shots/features/undosend-en-light.png" width="1080" height="468" loading="lazy" alt="Sending toast notification with a 5-second Undo send button." data-i18n-alt="ft.b4.c2.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b4.c2.h3">5-second Undo send</h3>
+            <p data-i18n="ft.b4.c2.p">Spotted a typo or forgot an attachment right after clicking Send? You have 5 seconds to cancel and keep editing.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="ft-block" id="find" aria-labelledby="b5-title">
+    <div class="wrap">
+      <h2 id="b5-title" data-i18n="ft.b5.h2">Find everything &amp; everyone</h2>
+      <p class="lede" data-i18n="ft.b5.lede">Search across every account at once and keep a private address book on your computer.</p>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/search">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/search-en-dark.png">
+              <img src="shots/features/search-en-light.png" width="880" height="940" loading="lazy" alt="Global search bar showing matching emails from multiple accounts in one list." data-i18n-alt="ft.b5.c1.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b5.c1.h3">Global search across all accounts</h3>
+            <p data-i18n="ft.b5.c1.p">Type a name, subject, or word once and see matching messages from every account in a single list.</p>
+          </div>
+        </article>
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/contacts">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/contacts-en-dark.png">
+              <img src="shots/features/contacts-en-light.png" width="1080" height="836" loading="lazy" alt="Mindy local address book showing contact details, groups, notes, and import/export options." data-i18n-alt="ft.b5.c2.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b5.c2.h3">Private local contacts</h3>
+            <p data-i18n="ft.b5.c2.p">Save people, groups, notes, and photos in an encrypted local address book, and import or export standard .vcf contact files anytime.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="ft-block" id="privacy" aria-labelledby="b6-title">
+    <div class="wrap">
+      <h2 id="b6-title" data-i18n="ft.b6.h2">Privacy &amp; security you can see</h2>
+      <p class="lede" data-i18n="ft.b6.lede">Mindy protects you quietly in the background and tells you clearly when something looks off.</p>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/privacy">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/privacy-en-dark.png">
+              <img src="shots/features/privacy-en-light.png" width="1080" height="604" loading="lazy" alt="Message privacy banner showing blocked images, blocked detected trackers, and verified sender status." data-i18n-alt="ft.b6.c1.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b6.c1.h3">Blocked images, blocked trackers &amp; verified senders</h3>
+            <p data-i18n="ft.b6.c1.p">Remote images stay blocked until you allow them or trust the sender, detected trackers are always blocked even when you show images, and verified senders show a check mark while lookalike names trigger a warning.</p>
+          </div>
+        </article>
+        <article class="feat-card">
+          <figure class="feat-shot">
+            <picture data-shot="features/linkwarn">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/features/linkwarn-en-dark.png">
+              <img src="shots/features/linkwarn-en-light.png" width="1000" height="478" loading="lazy" alt="Suspicious link confirmation dialog showing the real destination URL before opening." data-i18n-alt="ft.b6.c2.alt">
+            </picture>
+          </figure>
+          <div class="feat-body">
+            <h3 data-i18n="ft.b6.c2.h3">Suspicious link alert &amp; local safety</h3>
+            <p data-i18n="ft.b6.c2.p">If a link tries to hide its real destination, Mindy stops and asks before opening it. Messages and attachments stay on your mail server instead of permanent copies on your disk, and passwords live in your computer's secure storage.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="ft-block" id="yours" aria-labelledby="b7-title">
+    <div class="wrap">
+      <h2 id="b7-title" data-i18n="ft.b7.h2">Make it yours</h2>
+      <p class="lede" data-i18n="ft.b7.lede">Pick a look, choose your keyboard shortcuts, and get notified the way you prefer.</p>
+      <article class="feat-card feat-card-wide">
+        <figure class="feat-shot">
+          <picture data-shot="features/themes">
+            <source media="(prefers-color-scheme: dark)" srcset="shots/features/themes-en-dark.png">
+            <img src="shots/features/themes-en-light.png" width="1080" height="523" loading="lazy" alt="Mindy appearance settings showing Light, Dark, Aire, Brisa, and Cristal themes." data-i18n-alt="ft.b7.c1.alt">
+          </picture>
+        </figure>
+        <div class="feat-body">
+          <h3 data-i18n="ft.b7.c1.h3">Five themes, familiar shortcuts &amp; your language</h3>
+          <p data-i18n="ft.b7.c1.p">Switch between Light, Dark, Aire, Brisa, and Cristal (translucent on Windows 11). Choose Outlook or Gmail keyboard shortcuts, use Mindy in English or Spanish, get desktop notifications (with quick actions on Windows), and see an alert whenever a new version is ready.</p>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="final" id="get" aria-labelledby="cta-title">
+    <div class="wrap">
+      <h2 id="cta-title" data-i18n="cta.h2">Ready when you are.</h2>
+      <p class="lede" data-i18n="cta.lede">Free to download. Works on Windows, Mac and Linux.</p>
+      <div class="btn-row">
+        <a class="btn primary lg" href="/download" data-i18n="ft.cta.btn">Download Mindy</a>
+        <a class="btn lg" href="https://github.com/xmasdv/mindy" data-i18n="os.btn">See the code on GitHub</a>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="foot-brand" data-i18n="foot.text">Mindy · free and open source</p>
+    <nav aria-label="Footer" data-i18n-aria-label="foot.label">
+      <a href="mailto:soporte@mindy.email" data-i18n="foot.help">Help: soporte@mindy.email</a>
+      <a href="/privacy" data-i18n="foot.privacy">Privacy policy</a>
+      <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Source code</a>
+    </nav>
+  </div>
+</footer>
+<script src="download.js"></script>
+</body>
+</html>

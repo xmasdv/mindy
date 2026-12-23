@@ -4,6 +4,12 @@
 `wrangler.jsonc` at the repository root, at `mindy.email` and `www.mindy.email`. The Worker has no script; Cloudflare serves
 the files in `site/` directly. Headers come from `site/_headers`.
 
+Pages and media in `site/`:
+- `/` (`site/index.html`) — main landing page
+- `/features` (`site/features.html`) — detailed user-facing feature tour with cropped captures in `site/shots/features/` and self-hosted tour video in `site/video/mindy-tour.mp4` (+ `mindy-tour-poster.png`)
+- `/download` (`site/download.html`) — OS-aware downloads
+- `/privacy` (`site/privacy.html`) — privacy policy
+
 Deployment is done by **Cloudflare Workers Builds**, connected to this repository. Nothing is deployed
 from a laptop or from GitHub Actions. The old GitHub Pages workflow (`.github/workflows/pages.yml`) stays
 until the DNS switch is done.
