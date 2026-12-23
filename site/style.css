@@ -87,6 +87,9 @@ section { padding: 72px 0; }
 h1 { font-family: var(--font-display); font-size: 48px; line-height: 1.1; margin: 0 0 var(--space-4); font-weight: 700; letter-spacing: -0.015em; }
 h2 { font-family: var(--font-display); font-size: 32px; line-height: 1.2; margin: 0 0 var(--space-3); font-weight: 700; }
 .lede { font-size: 18px; color: var(--text-secondary); max-width: 58ch; margin: 0 0 var(--space-6); }
+.brand-kicker { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 var(--space-3); padding: 4px 12px 4px 6px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--text-primary); font-family: var(--font-display); font-size: var(--text-sm); font-weight: 700; letter-spacing: 0.01em; }
+.brand-kicker img { display: block; border-radius: 6px; }
+.cta-mark { display: block; margin: 0 auto var(--space-4); border-radius: 12px; box-shadow: var(--overlay-shadow); }
 
 /* 1. Hero */
 .hero { padding: 64px 0 48px; }
@@ -206,6 +209,11 @@ footer a { color: var(--nav-text); }
 /* Features page */
 .ft-hero { padding: 64px 0 36px; }
 .ft-hero h1 { margin-bottom: var(--space-3); }
+.ft-hero .lede,
+.ft-tour .lede,
+.ft-block > .wrap > .lede,
+.works .lede,
+.final .lede { max-width: none; }
 .ft-hero .lede { margin-bottom: var(--space-5); }
 .jump-nav { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .jump-nav a { display: inline-flex; padding: 6px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--text-primary); text-decoration: none; font-size: var(--text-sm); font-weight: 600; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
