@@ -308,7 +308,7 @@ function transformPage(page, html, ES) {
   );
 
   // 4. Root-relative assets & Spanish screenshots
-  out = out.replace(/(href|src)="(mindy-icon\.png|style\.css|download\.js)"/g, '$1="/$2"');
+  out = out.replace(/(href|src)="(mindy-icon\.png|style\.css|download\.js|theme\.js)"/g, '$1="/$2"');
   out = out.replace(/(src|srcset)="(shots\/[^"]+)"/g, '$1="/$2"');
   out = out.replace(/-en-(light|dark)\.png/g, '-es-$1.png');
   out = out.replace(/(src|href|poster|data-poster)="(video\/[^"]+)"/g, '$1="/$2"');
