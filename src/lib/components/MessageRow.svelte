@@ -55,6 +55,8 @@
     if (showRecipients) return m.to.length ? t("messageList.row.toRecipients", { addresses: addressListLabel(contacts.resolveAddresses(m.to)) }) : t("messageList.row.noRecipients");
     return senderLabel(contacts.resolveAddresses(m.from)) || t("messageList.row.noSender");
   }
+
+  const moreLabel = $derived(t("common.actionsFor", { name: m.subject || sender() }));
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_interactive_supports_focus -- keyboard is handled by the grid (aria-activedescendant); the row only adds pointer gestures -->
@@ -125,7 +127,7 @@
       tabindex="-1"
       class="more-btn"
       aria-haspopup="menu"
-      aria-label={t("common.moreActions")}
+      aria-label={moreLabel}
       title={t("common.moreActions")}
       onclick={(event) => {
         event.stopPropagation();
@@ -368,13 +370,13 @@
   .cell.actions {
     position: absolute;
     inset-inline-end: 10px;
-    top: 28px;
-    bottom: 6px;
+    top: 29px;
+    bottom: 5px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     align-items: center;
-    gap: 2px;
+    gap: 1px;
   }
   .row:not(.compact):not(.no-preview) {
     min-height: 90px;
@@ -397,12 +399,17 @@
   .line2 {
     padding-inline-end: 22px;
   }
+  /* The preview fades out under the row buttons wherever they show (hover, focus, keyboard cursor, open row). */
   .row:hover .preview,
-  .row:focus-within .preview {
+  .row:focus-within .preview,
+  .row.cursor .preview,
+  .row.open .preview {
     mask-image: linear-gradient(to right, #000 calc(100% - 38px), transparent calc(100% - 24px));
   }
   .row:hover .preview:dir(rtl),
-  .row:focus-within .preview:dir(rtl) {
+  .row:focus-within .preview:dir(rtl),
+  .row.cursor .preview:dir(rtl),
+  .row.open .preview:dir(rtl) {
     mask-image: linear-gradient(to left, #000 calc(100% - 38px), transparent calc(100% - 24px));
   }
   .star,
@@ -411,7 +418,7 @@
     display: grid;
     place-items: center;
     width: 20px;
-    height: 20px;
+    height: 18px;
     margin: 0;
     padding: 0;
     border: 0;

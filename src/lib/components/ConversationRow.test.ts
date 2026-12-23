@@ -174,7 +174,7 @@ describe("ConversationRow", () => {
     });
     const cells = within(container).getAllByRole("gridcell");
     expect(cells).toHaveLength(2);
-    const moreBtn = within(cells[1]).getByRole("button", { name: "More actions" });
+    const moreBtn = within(cells[1]).getByRole("button", { name: "Actions for Compiler meeting moved" });
     expect(moreBtn.getAttribute("aria-haspopup")).toBe("menu");
     expect(moreBtn.getAttribute("title")).toBe("More actions");
     expect(moreBtn.getAttribute("tabindex")).toBe("-1");

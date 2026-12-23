@@ -58,7 +58,7 @@ describe("message row context menu: print and export", () => {
     const user = userEvent.setup();
     mail.selectAllVisible();
     render(MessageList);
-    const moreButtons = screen.getAllByRole("button", { name: "More actions" });
+    const moreButtons = screen.getAllByRole("button", { name: /^Actions for / });
     expect(moreButtons).toHaveLength(2);
     vi.spyOn(moreButtons[0], "getBoundingClientRect").mockReturnValue({
       left: 100,
