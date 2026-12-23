@@ -170,24 +170,44 @@ export function adoptCanonical(current: string, replacements: readonly ImageRepl
   return changed ? doc.body.innerHTML : null;
 }
 
+/** Mirrors backend `signature_images::redact_url`: strips userinfo, query, and fragment. */
+export function redactImageUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.replace(ASCII_SPACE_RE, ""));
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Replaces every `<img>` whose `src` (trimmed of ASCII whitespace) matches
- * `targetSrc` (trimmed of ASCII whitespace) with `replacement`. Returns the
+ * `targetSrc`, or — when `targetSrc` is a query-redacted backend failure URL
+ * (no `?` or `#`) — whose redacted URL matches `targetSrc`. Returns the
  * updated HTML, or null when no matching image was found.
  */
 export function replaceImageSrc(html: string, targetSrc: string, replacement: string): string | null {
   const target = targetSrc.replace(ASCII_SPACE_RE, "");
   if (!html || !target) return null;
   const doc = new DOMParser().parseFromString(html, "text/html");
-  let changed = false;
-  for (const img of doc.body.querySelectorAll("img")) {
+  const imgs = [...doc.body.querySelectorAll("img")];
+  let matched = imgs.filter((img) => {
     const src = img.getAttribute("src");
-    if (src !== null && src.replace(ASCII_SPACE_RE, "") === target) {
-      img.setAttribute("src", replacement);
-      changed = true;
-    }
+    return src !== null && src.replace(ASCII_SPACE_RE, "") === target;
+  });
+  if (matched.length === 0 && !target.includes("?") && !target.includes("#")) {
+    matched = imgs.filter((img) => {
+      const src = img.getAttribute("src");
+      return src !== null && redactImageUrl(src) === target;
+    });
   }
-  return changed ? doc.body.innerHTML : null;
+  if (matched.length === 0) return null;
+  for (const img of matched) img.setAttribute("src", replacement);
+  return doc.body.innerHTML;
 }
 
 /**

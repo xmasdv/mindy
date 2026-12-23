@@ -291,4 +291,12 @@ describe("replaceImageSrc", () => {
     expect(replaceImageSrc("", "https://cdn.example/a.png", "data:image/png;base64,AAAA")).toBeNull();
     expect(replaceImageSrc('<img alt="no src">', "", "data:image/png;base64,AAAA")).toBeNull();
   });
+
+  it("matches a query-redacted backend failure URL against an img src carrying query parameters", () => {
+    const html = '<img src="https://www.dropbox.com/scl/fi/abc/yo3.jpg?rlkey=secret&amp;dl=1" width="82">';
+    const redacted = "https://www.dropbox.com/scl/fi/abc/yo3.jpg";
+    expect(replaceImageSrc(html, redacted, "data:image/png;base64,LOCAL")).toBe(
+      '<img src="data:image/png;base64,LOCAL" width="82">',
+    );
+  });
 });

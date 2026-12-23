@@ -9,7 +9,7 @@
   import { undoSignatureDelete } from "#lib/mail/signatures";
   import { insertSize } from "#lib/editor/extensions";
   import { escapeHtml } from "#lib/format";
-  import { adoptCanonical, createAutosave, hasNonDataImage, imageFitsBudget, needsHtmlMode, previewHtml, remoteImageUrls, replaceImageSrc, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
+  import { adoptCanonical, createAutosave, hasNonDataImage, imageFitsBudget, needsHtmlMode, previewHtml, redactImageUrl, remoteImageUrls, replaceImageSrc, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
   import type { Editor } from "@tiptap/core";
   import type { OptimizeSummary, Signature, SignatureDefaultKind } from "#lib/types";
   import { onDestroy, onMount, tick } from "svelte";
@@ -220,6 +220,9 @@
         html = replaced;
       }
       failedImages.delete(url);
+      for (const existing of [...failedImages]) {
+        if (redactImageUrl(existing) === url) failedImages.delete(existing);
+      }
       imageProblems = imageProblems.filter((p) => p.url !== url);
       error = null;
       edited();
