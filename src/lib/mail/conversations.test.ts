@@ -28,6 +28,8 @@ function makeConvRow(overrides: Partial<ConversationRow> = {}): ConversationRow 
       preview: "Sounds good to me",
       senderVerified: true,
     },
+    to: [],
+    hasAttachments: false,
     count: 3,
     unread: true,
     members: [ref("acc", "INBOX", 20, 5), ref("acc", "INBOX", 15, 5), ref("acc", "INBOX", 10, 5)],
@@ -82,6 +84,16 @@ describe("conversation helpers", () => {
 
     const allRead = conversationToListRow(makeConvRow({ unread: false }), folder);
     expect(allRead.seen).toBe(true);
+  });
+
+  it("carries recipients (to) and hasAttachments from ConversationRow onto the converted LiveRow", () => {
+    const conv = makeConvRow({
+      to: [{ name: "Ada Lovelace", email: "ada@example.com" }],
+      hasAttachments: true,
+    });
+    const row = conversationToListRow(conv, folder);
+    expect(row.to).toEqual([{ name: "Ada Lovelace", email: "ada@example.com" }]);
+    expect(row.hasAttachments).toBe(true);
   });
 
   it("expands conversation rows into deduped member refs and sums scope counts", () => {

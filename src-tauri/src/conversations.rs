@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::cache::StoredRow;
 use crate::imap::{MAX_SENT_IDS, validate_header_id};
 use crate::message_ref::{FolderRef, MessageRef};
+use crate::model::{Address, MessageSummary};
 
 /// Stable identifier of one conversation inside an account.
 ///
@@ -54,6 +55,14 @@ pub struct ConversationRow {
     pub source: ThreadSource,
     /// Newest member in this folder.
     pub latest: StoredRow,
+    /// Recipients of the newest member, when it was fetched in this listing (never stored in the index).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<Address>>", optional))]
+    pub to: Vec<Address>,
+    /// Whether the newest member has attachments, when it was fetched in this listing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub has_attachments: bool,
     pub count: u32,
     /// True when any member in this folder is unread.
     pub unread: bool,
@@ -203,10 +212,29 @@ fn build_row(
         key,
         source,
         latest,
+        to: Vec::new(),
+        has_attachments: false,
         count,
         unread,
         members: refs,
         complete,
+    }
+}
+
+/// Populates `to` and `has_attachments` on each [`ConversationRow`] from the
+/// matching freshly fetched [`MessageSummary`] of its `latest.uid`. Rows whose
+/// latest message is older than the fetched slice keep empty recipients and
+/// `has_attachments: false` because the local header index does not store them.
+pub fn enrich_from_summaries(rows: &mut [ConversationRow], summaries: &[MessageSummary]) {
+    if rows.is_empty() || summaries.is_empty() {
+        return;
+    }
+    let by_uid: HashMap<u32, &MessageSummary> = summaries.iter().map(|s| (s.uid, s)).collect();
+    for row in rows {
+        if let Some(summary) = by_uid.get(&row.latest.uid) {
+            row.to = summary.to.clone();
+            row.has_attachments = summary.has_attachments;
+        }
     }
 }
 
@@ -636,5 +664,33 @@ mod tests {
         r.references = vec!["bad\r\nid".into(), "b@example.com".into()];
         let ids = thread_header_ids(&[&r]);
         assert_eq!(ids, vec!["A@example.com", "b@example.com"]);
+    }
+
+    #[test]
+    fn enrich_from_summaries_populates_to_and_has_attachments_from_latest() {
+        let r1 = row(10, "Old", "2026-12-10T10:00:00Z", true);
+        let r2 = row(20, "New", "2026-12-10T11:00:00Z", true);
+        let mut grouped = group_header_fallback(&folder(), &[r1, r2], false);
+
+        let summary = MessageSummary {
+            uid: 20,
+            subject: "New".into(),
+            to: vec![Address {
+                name: Some("Bob".into()),
+                email: "bob@example.com".into(),
+            }],
+            has_attachments: true,
+            ..Default::default()
+        };
+        enrich_from_summaries(&mut grouped, &[summary]);
+
+        let newest = grouped.iter().find(|g| g.latest.uid == 20).unwrap();
+        assert_eq!(newest.to.len(), 1);
+        assert_eq!(newest.to[0].email, "bob@example.com");
+        assert!(newest.has_attachments);
+
+        let older = grouped.iter().find(|g| g.latest.uid == 10).unwrap();
+        assert!(older.to.is_empty());
+        assert!(!older.has_attachments);
     }
 }

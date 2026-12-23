@@ -368,10 +368,13 @@ function buildMockConversations(accountId: string, folder: string): Conversation
     const m = list[i];
     if (i === groupedLead && groupedOlder >= 0) {
       const older = list[groupedOlder];
+      const s = summary(m);
       rows.push({
         key: { kind: "server", root: older.messageId },
         source: "headerfallback",
         latest: toCachedRow(m),
+        to: s.to,
+        hasAttachments: s.hasAttachments,
         count: 2,
         unread: !m.seen || !older.seen,
         members: [refOf(accountId, folder, m.uid), refOf(accountId, folder, older.uid)],
@@ -379,10 +382,13 @@ function buildMockConversations(accountId: string, folder: string): Conversation
       });
       continue;
     }
+    const s = summary(m);
     rows.push({
       key: { kind: "single", uid: m.uid },
       source: "single",
       latest: toCachedRow(m),
+      to: s.to,
+      hasAttachments: s.hasAttachments,
       count: 1,
       unread: !m.seen,
       members: [refOf(accountId, folder, m.uid)],

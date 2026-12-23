@@ -639,7 +639,7 @@ export async function loadList(s: ListContext, showCached = false, merge = false
       s.list.listValidity = firstMember?.uidValidity ?? null;
       s.rememberRecipients(
         loc.accountId,
-        page.rows.map((r) => ({ from: r.latest.from, to: [] })),
+        page.rows.map((r) => ({ from: r.latest.from, to: r.to ?? [] })),
       );
       const allFresh = page.rows.map((r) => conversationToListRow(r, folder));
       const { rows: fresh } = filterPendingDeletes(s, allFresh);
@@ -706,7 +706,7 @@ export async function loadMore(s: ListContext) {
       };
       s.rememberRecipients(
         loc.accountId,
-        page.rows.map((r) => ({ from: r.latest.from, to: [] })),
+        page.rows.map((r) => ({ from: r.latest.from, to: r.to ?? [] })),
       );
       const known = new Set(s.list.messages.map((m) => m.id));
       const fresh = page.rows.map((r) => conversationToListRow(r, folder)).filter((m) => !known.has(m.id));
