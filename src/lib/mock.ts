@@ -1558,3 +1558,10 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       throw appError("invalid", `Unknown command: ${command}`);
   }
 }
+
+/** Preview-only mock update version via `?mockUpdate=1.7.0` (never used in Tauri builds). */
+export function mockUpdateVersion(): string | null {
+  if (typeof window === "undefined") return null;
+  const value = new URLSearchParams(window.location.search).get("mockUpdate")?.trim();
+  return value ? value : null;
+}

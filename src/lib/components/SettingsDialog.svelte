@@ -1,8 +1,8 @@
 <script lang="ts">
   import { t, type MessageKey } from "#lib/i18n";
   import { scrollEdge } from "#lib/actions/scroll-edge";
-  import { SETTINGS_CATEGORIES, getLastCategory, moveCategory, setLastCategory, type SettingsCategory } from "#lib/settings-nav";
-  import { tick } from "svelte";
+  import { SETTINGS_CATEGORIES, getLastCategory, moveCategory, setLastCategory, subscribeCategory, type SettingsCategory } from "#lib/settings-nav";
+  import { onMount, tick } from "svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -43,6 +43,8 @@
   function select(next: SettingsCategory) {
     current = setLastCategory(next);
   }
+
+  onMount(() => subscribeCategory((next) => { current = next; }));
 
   async function onnavkeydown(e: KeyboardEvent) {
     const next = moveCategory(current, e.key);
