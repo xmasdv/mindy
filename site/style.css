@@ -217,19 +217,24 @@ footer a { color: var(--nav-text); }
 .video-cap { margin: var(--space-3) 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
 
 .ft-block { border-top: 1px solid var(--border-subtle); }
-.feat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); align-items: start; }
-.feat-card { background: var(--surface-raised); border: 1px solid var(--border-default); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--overlay-shadow); }
-.feat-shot { margin: 0; background: var(--surface-sunken); border-bottom: 1px solid var(--border-subtle); }
-.feat-body { padding: var(--space-5) var(--space-6); }
-.feat-body h3 { font-family: var(--font-display); font-size: 20px; line-height: 1.25; margin: 0 0 var(--space-2); font-weight: 700; }
-.feat-body p { margin: 0; color: var(--text-secondary); }
-.feat-card-wide { max-width: 960px; }
+.ft-block .lede { margin-bottom: var(--space-8); }
+.feat-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 48px; align-items: center; padding: 40px 0; border-top: 1px solid var(--border-subtle); }
+.feat-row:last-child { padding-bottom: 0; }
+.feat-row.flip { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.feat-row.flip .copy { order: 2; }
+.feat-row .copy h3 { font-family: var(--font-display); font-size: 22px; line-height: 1.25; margin: 0 0 var(--space-3); font-weight: 700; }
+.feat-row .copy p { margin: 0; color: var(--text-secondary); }
+.feat-row .frame { box-shadow: var(--overlay-shadow); justify-self: start; width: fit-content; max-width: 100%; }
+.feat-wide-copy { padding-top: 32px; border-top: 1px solid var(--border-subtle); max-width: 68ch; margin-bottom: var(--space-5); }
+.feat-wide-copy h3 { font-family: var(--font-display); font-size: 22px; line-height: 1.25; margin: 0 0 var(--space-2); font-weight: 700; }
+.feat-wide-copy p { margin: 0; color: var(--text-secondary); }
+.feat-wide { box-shadow: var(--overlay-shadow); width: fit-content; max-width: 100%; }
 
 @media (max-width: 960px) {
-  .hero-grid, .split { grid-template-columns: 1fr; gap: 36px; }
-  .split.flip .copy { order: 0; }
+  .hero-grid, .split, .feat-row, .feat-row.flip { grid-template-columns: 1fr; gap: 28px; }
+  .split.flip .copy, .feat-row.flip .copy { order: 0; }
   h1 { font-size: 40px; }
-  .os-cards, .feat-grid { grid-template-columns: 1fr; }
+  .os-cards { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
   .app-nav { display: none; }
