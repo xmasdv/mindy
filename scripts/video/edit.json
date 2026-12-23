@@ -1,0 +1,78 @@
+{
+  "title": "Mindy — Product Tour",
+  "version": 1,
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "duration_s": 48.0,
+  "bpm": 120,
+  "palette": {
+    "canvas": "#F4F7F8",
+    "ink": "#111820",
+    "teal": "#0A7F7D",
+    "blue": "#1D63DC"
+  },
+  "beats": [
+    {
+      "id": "beat1_unified",
+      "frame": 0,
+      "time_s": 0.0,
+      "end_s": 8.0,
+      "kind": "chapter",
+      "label": "All accounts, one inbox",
+      "plates": ["v01_unified.png", "v02_flagged.png"],
+      "cut_s": 5.2
+    },
+    {
+      "id": "beat2_organize",
+      "frame": 240,
+      "time_s": 8.0,
+      "end_s": 16.0,
+      "kind": "chapter",
+      "label": "Organize in seconds",
+      "plates": ["v03_multiselect.png", "v04_contextmenu.png", "v05_moved_undo.png", "v06_undone.png"],
+      "cuts_s": [9.8, 12.0, 14.2]
+    },
+    {
+      "id": "beat3_privacy",
+      "frame": 480,
+      "time_s": 16.0,
+      "end_s": 24.0,
+      "kind": "chapter",
+      "label": "Privacy you can see",
+      "plates": ["v07_privacy_reader.png"]
+    },
+    {
+      "id": "beat4_reply",
+      "frame": 720,
+      "time_s": 24.0,
+      "end_s": 32.0,
+      "kind": "chapter",
+      "label": "Reply without fear",
+      "plates": ["v08_inline_reply.png", "v09_undo_send.png"],
+      "cut_s": 28.0
+    },
+    {
+      "id": "beat5_search_contacts",
+      "frame": 960,
+      "time_s": 32.0,
+      "end_s": 40.0,
+      "kind": "chapter",
+      "label": "Find everything & everyone",
+      "plates": ["v10_search.png", "v11_contact_card.png"],
+      "split_s": 35.8,
+      "split_end_s": 36.25
+    },
+    {
+      "id": "beat6_themes_lockup",
+      "frame": 1200,
+      "time_s": 40.0,
+      "end_s": 48.0,
+      "kind": "chapter",
+      "label": "Made for your desk",
+      "plates": ["v12_theme_light.png", "v13_theme_dark.png", "v14_theme_aire.png", "v15_theme_brisa.png"],
+      "lockup_start_s": 44.8,
+      "lockup_hold_s": 46.5
+    }
+  ]
+}
