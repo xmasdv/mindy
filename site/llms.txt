@@ -7,7 +7,7 @@
 - **Windows:** Windows 10 or Windows 11, 64-bit (`Mindy_<version>_x64-setup.exe`). Installer adds Microsoft WebView2 if missing.
 - **macOS:** Universal binary for Apple Silicon and Intel (`Mindy_<version>_universal.dmg`).
 - **Linux:** 64-bit x86_64 (`Mindy_<version>_amd64.AppImage` and `.deb` for Ubuntu/Debian). Requires WebKitGTK 4.1 and a keyring service (GNOME Keyring or KWallet); AppImage also requires FUSE 2 (`libfuse2`).
-- **Current version:** 1.7.0
+- **Current version:** 1.7.1
 - **License & Source:** MIT License, public repository at https://github.com/xmasdv/mindy
 
 ## Supported Email Providers
