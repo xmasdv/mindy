@@ -204,6 +204,7 @@ export const es = {
   "compose.bcc": "Cco",
   "compose.signature": "Firma",
   "compose.noSignature": "Sin firma",
+  "compose.noSignaturesSaved": "No hay firmas guardadas (Ajustes → Redacción)",
   "compose.bodyLabel": "Cuerpo del mensaje",
   "compose.attachTitle": "Adjuntar archivos",
   "compose.attach": "Adjuntar",
@@ -966,6 +967,11 @@ export const es = {
   "signatures.editTitle": "Editar firma",
   "signatures.namePlaceholder": "Trabajo, personal…",
   "signatures.imageProblemsNote": "No se pudieron incrustar algunas imágenes; tu texto se guardó.",
+  "signatures.mode.label": "Modo del editor",
+  "signatures.mode.visual": "Visual",
+  "signatures.mode.html": "HTML",
+  "signatures.mode.htmlOnlyHint": "Esta firma usa formato HTML o imágenes remotas y se edita como HTML.",
+  "signatures.htmlPlaceholder": "Pega o escribe HTML…",
 
   // Privacy settings
   "privacy.logosDeleted": "Logos guardados borrados",

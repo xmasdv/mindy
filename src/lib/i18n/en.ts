@@ -207,6 +207,7 @@ export const en = {
   "compose.bcc": "Bcc",
   "compose.signature": "Signature",
   "compose.noSignature": "No signature",
+  "compose.noSignaturesSaved": "No signatures saved (Settings → Composing)",
   "compose.bodyLabel": "Message body",
   "compose.attachTitle": "Attach files",
   "compose.attach": "Attach",
@@ -969,6 +970,11 @@ export const en = {
   "signatures.editTitle": "Edit signature",
   "signatures.namePlaceholder": "Work, Personal…",
   "signatures.imageProblemsNote": "Some images could not be embedded; your text was saved.",
+  "signatures.mode.label": "Editor mode",
+  "signatures.mode.visual": "Visual",
+  "signatures.mode.html": "HTML",
+  "signatures.mode.htmlOnlyHint": "This signature uses HTML formatting or remote images and is edited as HTML.",
+  "signatures.htmlPlaceholder": "Paste or write HTML…",
 
   // Privacy settings
   "privacy.logosDeleted": "Saved logos deleted",

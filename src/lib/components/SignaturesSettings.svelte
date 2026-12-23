@@ -6,7 +6,8 @@
   import { imageFailureMessage, userMessage } from "#lib/errors";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
+  import { undoSignatureDelete } from "#lib/mail/signatures";
+  import { adoptCanonical, createAutosave, hasNonDataImage, needsHtmlMode, previewHtml, remoteImageUrls, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
   import type { Editor } from "@tiptap/core";
   import type { OptimizeSummary, Signature, SignatureDefaultKind } from "#lib/types";
   import { onDestroy, onMount } from "svelte";
@@ -44,8 +45,10 @@
   let name = $state("");
   let html = $state("");
   let initialHtml = $state("");
+  let editorMode = $state<"visual" | "html">("visual");
   let saveState = $state<AutosaveState>("idle");
   let error = $state<string | null>(null);
+  let nameInput = $state<HTMLInputElement>();
   let editorRef: Editor | null = null;
   /** Remote images that failed to embed while this sheet is open: not fetched again. */
   let failedImages = new SvelteSet<string>();
@@ -85,15 +88,21 @@
     // downloads an image again or turns it back into its link. If the user typed
     // meanwhile, only the embedded images are merged into the current document.
     const adopted = adoptCanonical(html, saved.replacements ?? []);
-    if (adopted !== null && editorRef) {
-      const { from, to } = editorRef.state.selection;
-      editorRef.commands.setContent(adopted, { emitUpdate: false });
-      const end = editorRef.state.doc.content.size;
-      editorRef.commands.setTextSelection({ from: Math.min(from, end), to: Math.min(to, end) });
-      html = editorRef.getHTML();
+    if (adopted !== null) {
+      if (editorMode === "visual" && editorRef) {
+        const { from, to } = editorRef.state.selection;
+        editorRef.commands.setContent(adopted, { emitUpdate: false });
+        const end = editorRef.state.doc.content.size;
+        editorRef.commands.setTextSelection({ from: Math.min(from, end), to: Math.min(to, end) });
+        html = editorRef.getHTML();
+      } else {
+        html = adopted;
+      }
     }
     return true;
   }
+
+  const visualDisabled = $derived(needsHtmlMode(html) || hasNonDataImage(html));
 
   function openSheet(signature: Signature | null) {
     autosave.cancel();
@@ -101,13 +110,38 @@
     name = signature?.name ?? "";
     html = signature?.html ?? "";
     initialHtml = signature?.html ?? "<p></p>";
+    editorMode = signature && (needsHtmlMode(signature.html) || hasNonDataImage(signature.html)) ? "html" : "visual";
+    editorRef = null;
     saveState = "idle";
     error = null;
     failedImages = new SvelteSet();
     imageProblems = [];
   }
 
+  function setEditorMode(mode: "visual" | "html") {
+    if (mode === editorMode) return;
+    if (mode === "visual" && visualDisabled) return;
+    if (mode === "visual") {
+      initialHtml = html || "<p></p>";
+    } else {
+      editorRef = null;
+    }
+    editorMode = mode;
+  }
+
+  function handleHtmlTextPaste(pasted: string) {
+    html = pasted;
+    editorRef = null;
+    editorMode = "html";
+    edited();
+  }
+
   async function done() {
+    if (!name.trim()) {
+      error = t("signatures.status.needName");
+      nameInput?.focus();
+      return;
+    }
     try {
       await autosave.flush();
     } catch {
@@ -118,6 +152,7 @@
   }
 
   function edited() {
+    if (error && name.trim()) error = null;
     autosave.schedule();
   }
 
@@ -189,18 +224,29 @@
     <div class="alert" role="alert"><Icon name="alert" /> <span>{optimizeError}</span></div>
   {/if}
 
+  {#each mail.prefs.pendingSignatureDeletes as deletedId (deletedId)}
+    {@const deletedSig = mail.prefs.signatures.find((x) => x.id === deletedId)}
+    {#if deletedSig}
+      <div class="undo-row" role="status">
+        <span>{t("mail.signatures.deleted", { name: deletedSig.name })}</span>
+        <button type="button" class="btn quiet" onclick={() => undoSignatureDelete(deletedId)}>{t("common.undo")}</button>
+      </div>
+    {/if}
+  {/each}
+
   {#if mail.prefs.visibleSignatures.length}
     <ul class="cards" aria-label={t("signatures.savedList")}>
       {#each mail.prefs.visibleSignatures as s (s.id)}
-        <li class="sig">
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -- the keyboard-accessible .sig-name button inside opens the same editor -->
+        <li class="sig" onclick={(e) => { if (!(e.target as HTMLElement).closest("button")) openSheet(s); }}>
           <div class="sig-head">
             <button type="button" class="sig-name" onclick={() => openSheet(s)} title={t("common.edit")}>{s.name}</button>
             <button type="button" class="icon-btn" aria-haspopup="menu" aria-label={t("common.actionsFor", { name: s.name })} onclick={(e) => openMenu(e, s)}><Icon name="more" size={16} /></button>
           </div>
-          <button type="button" class="preview" tabindex="-1" aria-hidden="true" onclick={() => openSheet(s)}>
+          <div class="preview" inert>
             <!-- eslint-disable-next-line svelte/no-at-html-tags -- signatures are sanitized by the backend when saved, and previewHtml drops every remote image -->
             {@html previewHtml(s.html)}
-          </button>
+          </div>
         </li>
       {/each}
     </ul>
@@ -253,10 +299,28 @@
       <div class="sheet-body" use:scrollEdge>
         <label class="field">
           <span class="field-label">{t("common.name")}</span>
-          <input class="input" bind:value={name} oninput={edited} placeholder={t("signatures.namePlaceholder")} maxlength="80" />
+          <input class="input" bind:this={nameInput} bind:value={name} oninput={edited} placeholder={t("signatures.namePlaceholder")} maxlength="80" />
         </label>
+        <div class="mode-switch" role="group" aria-label={t("signatures.mode.label")} aria-describedby={visualDisabled ? `${uid}-mode-hint` : undefined}>
+          <button type="button" class={["mode-btn", editorMode === "visual" && "active"]} aria-pressed={editorMode === "visual"} disabled={visualDisabled} onclick={() => setEditorMode("visual")}>{t("signatures.mode.visual")}</button>
+          <button type="button" class={["mode-btn", editorMode === "html" && "active"]} aria-pressed={editorMode === "html"} onclick={() => setEditorMode("html")}>{t("signatures.mode.html")}</button>
+        </div>
+        {#if visualDisabled}
+          <p id="{uid}-mode-hint" class="mode-hint">{t("signatures.mode.htmlOnlyHint")}</p>
+        {/if}
         <div class="editor-box">
-          <RichTextEditor content={initialHtml} label={t("compose.signature")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
+          {#if editorMode === "visual"}
+            <RichTextEditor content={initialHtml} label={t("compose.signature")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onHtmlTextPaste={handleHtmlTextPaste} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
+          {:else}
+            <textarea
+              class="html-editor"
+              aria-label={t("signatures.mode.html")}
+              bind:value={html}
+              oninput={edited}
+              placeholder={t("signatures.htmlPlaceholder")}
+              spellcheck="false"
+            ></textarea>
+          {/if}
         </div>
         {#if error}
           <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
@@ -320,6 +384,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    cursor: pointer;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     background: var(--surface-base);
@@ -337,6 +402,7 @@
     padding: var(--space-2) var(--space-2) 0 var(--space-3);
   }
   .sig-name {
+    flex: 1;
     min-width: 0;
     padding: 4px 0;
     border: 0;
@@ -360,9 +426,26 @@
     font-size: var(--text-sm);
     text-align: start;
     overflow: hidden;
-    pointer-events: none;
+    cursor: pointer;
     -webkit-mask-image: linear-gradient(#000 70%, transparent);
     mask-image: linear-gradient(#000 70%, transparent);
+  }
+  .preview :global(table) {
+    max-width: 100%;
+    border-collapse: collapse;
+  }
+  .undo-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin: 0 0 var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--status-info-border);
+    border-radius: var(--radius-md);
+    background: var(--status-info-bg);
+    font-size: var(--text-sm);
+    color: var(--text-primary);
   }
   .preview :global(p) {
     margin: 0 0 4px;
@@ -452,6 +535,53 @@
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
     overflow: hidden;
+  }
+  .mode-switch {
+    display: inline-flex;
+    align-self: flex-start;
+    padding: 2px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    gap: 2px;
+  }
+  .mode-btn {
+    padding: 4px 12px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .mode-btn.active {
+    background: var(--surface-base);
+    color: var(--text-primary);
+    box-shadow: var(--overlay-shadow);
+  }
+  .mode-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .mode-hint {
+    margin: calc(var(--space-2) * -1) 0 0;
+    font-size: var(--text-xs, var(--text-sm));
+    color: var(--text-secondary);
+  }
+  .html-editor {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    padding: var(--space-3);
+    border: 0;
+    outline: none;
+    resize: none;
+    background: var(--surface-base);
+    color: var(--text-primary);
+    font-family: var(--font-mono, monospace);
+    font-size: var(--text-sm);
+    line-height: 1.5;
   }
   .sheet-foot {
     flex: none;
