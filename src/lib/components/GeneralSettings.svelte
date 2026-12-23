@@ -8,6 +8,7 @@
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { keyboard } from "#lib/keyboard.svelte";
+  import { detectOS } from "#lib/platform";
   import { parsePreset } from "#lib/shortcuts";
   import type { GeneralSettings } from "#lib/types";
   import Card from "./settings/Card.svelte";
@@ -18,6 +19,25 @@
     { value: "es-419", label: "Español (Latinoamérica)" },
     { value: "en", label: "English" },
   ];
+
+  const os = detectOS();
+
+  const AUTOSTART_KEYS = {
+    windows: { label: "general.autostart", hint: "general.autostartHint" },
+    macos: { label: "general.autostartMac", hint: "general.autostartHintMac" },
+    linux: { label: "general.autostartLinux", hint: "general.autostartHintLinux" },
+  } as const;
+
+  const TRAY_KEYS = {
+    windows: { label: "general.keepInTray", hint: "general.keepInTrayHint" },
+    macos: { label: "general.keepInTrayMac", hint: "general.keepInTrayHintMac" },
+    linux: { label: "general.keepInTrayLinux", hint: "general.keepInTrayHintLinux" },
+  } as const;
+
+  const BADGE_KEYS = {
+    windows: { label: "general.taskbarBadge", hint: "general.taskbarBadgeHint" },
+    macos: { label: "general.taskbarBadgeMac", hint: "general.taskbarBadgeHintMac" },
+  } as const;
 
   let settings = $state<GeneralSettings | null>(null);
   let busy = $state(false);
@@ -48,15 +68,17 @@
 {/snippet}
 
 <Card>
-  <Row interactive label={t("general.autostart")} hint={t("general.autostartHint")}>
+  <Row interactive label={t(AUTOSTART_KEYS[os].label)} hint={t(AUTOSTART_KEYS[os].hint)}>
     <Switch checked={settings?.autostart ?? false} disabled={!settings || busy} onchange={(v) => change("autostart", v, api.setAutostart)} />
   </Row>
-  <Row interactive label={t("general.keepInTray")} hint={t("general.keepInTrayHint")}>
+  <Row interactive label={t(TRAY_KEYS[os].label)} hint={t(TRAY_KEYS[os].hint)}>
     <Switch checked={settings?.keepInTray ?? true} disabled={!settings || busy} onchange={(v) => change("keepInTray", v, api.setKeepInTray)} />
   </Row>
-  <Row interactive label={t("general.taskbarBadge")} hint={t("general.taskbarBadgeHint")}>
-    <Switch checked={mail.prefs.taskbarBadge} onchange={(v) => mail.setTaskbarBadge(v)} />
-  </Row>
+  {#if os !== "linux"}
+    <Row interactive label={t(BADGE_KEYS[os].label)} hint={t(BADGE_KEYS[os].hint)}>
+      <Switch checked={mail.prefs.taskbarBadge} onchange={(v) => mail.setTaskbarBadge(v)} />
+    </Row>
+  {/if}
   <Row label={t("general.keyboard")} hint={keyboardHint}>
     <ThemedSelect
       variant="field"
