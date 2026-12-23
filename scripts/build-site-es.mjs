@@ -156,6 +156,17 @@ function buildEsJsonLd(page, ES) {
             },
           })),
         },
+        {
+          '@type': 'VideoObject',
+          name: 'Mira a Mindy en acción',
+          description: 'Mira cómo Mindy reúne tus cuentas, automatiza reglas y firmas y te protege de errores.',
+          thumbnailUrl: 'https://mindy.email/video/mindy-tour-poster-es.png',
+          contentUrl: 'https://mindy.email/video/mindy-tour.mp4',
+          encodingFormat: 'video/mp4',
+          duration: 'PT56S',
+          uploadDate: '2026-12-23',
+          inLanguage: 'es',
+        },
       ],
     };
   }
@@ -177,17 +188,6 @@ function buildEsJsonLd(page, ES) {
               { '@type': 'ListItem', position: 2, name: ES['nav.features'], item: 'https://mindy.email/es/features' },
             ],
           },
-        },
-        {
-          '@type': 'VideoObject',
-          name: ES['ft.tour.h2'],
-          description: ES['ft.tour.lede'],
-          thumbnailUrl: 'https://mindy.email/video/mindy-tour-poster-es.png',
-          contentUrl: 'https://mindy.email/video/mindy-tour.mp4',
-          encodingFormat: 'video/mp4',
-          duration: 'PT56S',
-          uploadDate: '2026-12-23',
-          inLanguage: 'es',
         },
       ],
     };
@@ -257,7 +257,7 @@ function buildEsJsonLd(page, ES) {
 
 const OG_IMAGE_ALT_ES = {
   'index.html': 'Cliente de correo de escritorio Mindy — todas tus cuentas de correo en una sola ventana',
-  'features.html': 'Recorrido por Mindy — todas tus cuentas de correo en una sola ventana',
+  'features.html': 'Funciones de Mindy — todas tus cuentas de correo en una sola ventana',
   'download.html': 'Descarga Mindy para Windows, Mac o Linux',
   'privacy.html': 'Política de privacidad de Mindy',
 };

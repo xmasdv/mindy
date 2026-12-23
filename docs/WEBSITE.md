@@ -5,8 +5,8 @@
 the files in `site/` directly. Headers come from `site/_headers`.
 
 Pages and media in `site/`:
-- `/` (`site/index.html`) and `/es/` (`site/es/index.html`) — main landing page (EN/ES)
-- `/features` (`site/features.html`) and `/es/features` (`site/es/features.html`) — detailed user-facing feature tour with cropped captures in `site/shots/features/` and self-hosted tour video in `site/video/mindy-tour.mp4` (+ `mindy-tour-poster-{en,es}.png`)
+- `/` (`site/index.html`) and `/es/` (`site/es/index.html`) — main landing page (EN/ES) with self-hosted tour video in `site/video/mindy-tour.mp4` (+ `mindy-tour-poster-{en,es}.png`)
+- `/features` (`site/features.html`) and `/es/features` (`site/es/features.html`) — detailed user-facing feature overview with cropped captures in `site/shots/features/`
 - `/download` (`site/download.html`) and `/es/download` (`site/es/download.html`) — OS-aware downloads
 - `/privacy` (`site/privacy.html`) and `/es/privacy` (`site/es/privacy.html`) — privacy policy
 - `site/robots.txt`, `site/sitemap.xml`, `site/llms.txt` — crawler directives, multilingual sitemap (`hreflang`), and AI-readable product summary
