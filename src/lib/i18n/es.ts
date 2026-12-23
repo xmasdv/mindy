@@ -1118,6 +1118,12 @@ export const es = {
   "updates.confirmTitle": "¿Instalar la actualización?",
   "updates.confirmMessage": "¿Instalar Mindy {version}? La aplicación podría cerrarse.",
   "updates.install": "Instalar",
+  "updates.noticeAvailable": "Actualización disponible",
+  "updates.noticeAriaAvailable": "La versión {version} está disponible. Abrir actualizaciones",
+  "updates.noticeApplying": "Instalando actualización…",
+  "updates.noticeInstalled": "Reinicia para terminar",
+  "updates.toastAvailable": "Mindy {version} está disponible.",
+  "updates.seeUpdate": "Ver actualización",
 
   // Message list (MessageList, MessageRow, MessageListBar)
   "messageList.paneLabel": "Mensajes",

@@ -60,7 +60,7 @@ export function createUpdateService(transport: Transport, notify: (state: Update
       notify(updater.state);
       if (configured) await updater.check();
     },
-    async check() { await updater.check(); },
+    async check(options?: { background?: boolean }) { await updater.check(options); },
     async install() { await updater.install(); },
   };
 }

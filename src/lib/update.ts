@@ -36,13 +36,22 @@ export function createUpdater(adapter: UpdateAdapter, onChange: (state: UpdateSt
   }
   return {
     get state() { return state; },
-    async check() {
+    async check(options?: { background?: boolean }) {
       if (!adapter.configured || state.status === "checking" || state.status === "installing") return;
-      setState({ status: "checking" });
+      const previous = state;
+      if (!options?.background) setState({ status: "checking" });
       try {
         const update = await adapter.check();
         setState(update ? { status: "available", version: update.version } : { status: "current" });
-      } catch { failure("check", "check"); }
+      } catch {
+        if (options?.background) {
+          adapter.onFailure?.("check");
+          // Background checks stay silent and preserve any already-known state (including available).
+          if (state.status !== previous.status) setState(previous);
+        } else {
+          failure("check", "check");
+        }
+      }
     },
     async install() {
       if (state.status !== "available") return;

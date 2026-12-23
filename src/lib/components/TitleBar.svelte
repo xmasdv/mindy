@@ -4,6 +4,7 @@
   import { t } from "#lib/i18n";
   import { isMacOS } from "#lib/platform";
   import { bottomClip } from "#lib/window-geometry";
+  import UpdateNotice from "./UpdateNotice.svelte";
 
   // The native frame is gone (decorations: false) on Windows/Linux. There is no separate bar: the existing pane
   // headers (sidebar brand row, list toolbar, reader toolbar) carry data-tauri-drag-region on their
@@ -96,34 +97,47 @@
 </script>
 
 
-{#if !macOS}
-  <div class={["controls", maximized && "max"]} role="toolbar" aria-label={t("window.controls")}>
-    <button type="button" class="ctl" disabled={!isTauri} aria-label={t("window.minimize")} onmousedown={noFocus} onclick={minimize}>
-      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
-    </button>
-    <button type="button" class="ctl" disabled={!isTauri} aria-label={maximized ? t("window.restore") : t("window.maximize")} onmousedown={noFocus} onclick={toggle}>
-      {#if maximized}
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" stroke="currentColor" stroke-width="1" fill="none" /></svg>
-      {:else}
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" stroke="currentColor" stroke-width="1" fill="none" /></svg>
-      {/if}
-    </button>
-    <button type="button" class="ctl close" disabled={!isTauri} aria-label={t("common.close")} onmousedown={noFocus} onclick={close}>
-      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
-    </button>
-  </div>
-{/if}
+<div class="chrome-right">
+  <UpdateNotice />
+  {#if !macOS}
+    <div class={["controls", maximized && "max"]} role="toolbar" aria-label={t("window.controls")}>
+      <button type="button" class="ctl" disabled={!isTauri} aria-label={t("window.minimize")} onmousedown={noFocus} onclick={minimize}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
+      </button>
+      <button type="button" class="ctl" disabled={!isTauri} aria-label={maximized ? t("window.restore") : t("window.maximize")} onmousedown={noFocus} onclick={toggle}>
+        {#if maximized}
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" stroke="currentColor" stroke-width="1" fill="none" /></svg>
+        {:else}
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" stroke="currentColor" stroke-width="1" fill="none" /></svg>
+        {/if}
+      </button>
+      <button type="button" class="ctl close" disabled={!isTauri} aria-label={t("common.close")} onmousedown={noFocus} onclick={close}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
+      </button>
+    </div>
+  {/if}
+</div>
 
 
 <style>
   /* Same row, height and shape as the reader toolbar's buttons (.toolbar padding-top + 32px .tb),
      so the controls sit on the toolbar's line and not above it. */
-  .controls {
+  .chrome-right {
     position: fixed;
     /* Themes with floating panes (Aire, Cristal) inset the reader; follow it. */
     top: calc(var(--pane-inset, 0px) + var(--space-3));
     right: calc(var(--pane-inset, 0px) + var(--space-2));
     z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 32px;
+    pointer-events: none;
+  }
+  .chrome-right > :global(*) {
+    pointer-events: auto;
+  }
+  .controls {
     display: flex;
     gap: 2px;
     height: 32px;
@@ -177,5 +191,11 @@
   /* Keep the reader's header content clear of the three controls (3 x 36px, gaps, edge inset). */
   :global(html[data-window-controls] .reader > .toolbar) {
     padding-inline-end: 128px;
+  }
+  :global(html[data-window-controls][data-update-notice] .reader > .toolbar) {
+    padding-inline-end: 344px;
+  }
+  :global(html[data-traffic-lights][data-update-notice] .reader > .toolbar) {
+    padding-inline-end: 224px;
   }
 </style>

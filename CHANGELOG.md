@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Visible update notice in the main window:** when a newer version is available, the main window shows a persistent **Update available** button in the title bar and one toast notification per version; clicking either opens **Settings → Updates** on **Install update…** so you can install with one click, while Mindy re-checks silently every 6 hours and on focus when stale.
 - **Print with <kbd>Ctrl</kbd>+<kbd>P</kbd>:** <kbd>Ctrl</kbd>+<kbd>P</kbd> (<kbd>Cmd</kbd>+<kbd>P</kbd> on macOS) prints the open message, in every keyboard style and in the message window. It does not fire while you type or when a dialog or the composer is open. The shortcut is listed in the keyboard help.
 - **Print and export from the message list:** the right-click menu of a single message has **Print / Save PDF** and **Export .eml**; both are disabled for a multi-selection.
 

@@ -1,13 +1,26 @@
 <script lang="ts">
   import { t } from "#lib/i18n";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { consumeUpdateFocus } from "#lib/settings-nav";
   import { userMessage } from "#lib/errors";
   import { formatSize } from "#lib/format";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { updates, subscribeUpdates } from "#lib/update-client";
   import type { UpdateProgress, UpdateState } from "#lib/update";
   let updateState: UpdateState = $state({ status: "unconfigured" });
-  onMount(() => subscribeUpdates(value => { updateState = value; }));
+  let installBtn: HTMLButtonElement | undefined = $state();
+  let checkBtn: HTMLButtonElement | undefined = $state();
+  onMount(() => {
+    const unsub = subscribeUpdates(value => { updateState = value; });
+    if (consumeUpdateFocus()) {
+      void tick().then(() => {
+        const target = installBtn ?? checkBtn;
+        target?.scrollIntoView({ block: "nearest" });
+        target?.focus();
+      });
+    }
+    return unsub;
+  });
   let confirming = $state(false);
   function install() {
     confirming = false;
@@ -34,7 +47,7 @@
     <p>{t("updates.checking")}</p>
   {:else if updateState.status === "available"}
     <p>{t("updates.available", { version: updateState.version })}</p>
-    <button class="btn primary" type="button" onclick={() => (confirming = true)}>{t("updates.installEllipsis")}</button>
+    <button bind:this={installBtn} class="btn primary" type="button" onclick={() => (confirming = true)}>{t("updates.installEllipsis")}</button>
   {:else if updateState.status === "current"}
     <p>{t("updates.current")}</p>
   {:else if updateState.status === "installing"}
@@ -59,7 +72,7 @@
   {:else if updateState.status === "error"}
     <p role="alert">{userMessage(updateState.error)}</p>
   {/if}
-  <button class="btn" type="button" onclick={() => void updates.check()} disabled={updateState.status === "unconfigured" || updateState.status === "checking" || updateState.status === "installing"}>{t("updates.check")}</button>
+  <button bind:this={checkBtn} class="btn" type="button" onclick={() => void updates.check()} disabled={updateState.status === "unconfigured" || updateState.status === "checking" || updateState.status === "installing"}>{t("updates.check")}</button>
 </section>
 {#if confirming && updateState.status === "available"}
   <ConfirmDialog

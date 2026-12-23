@@ -6,6 +6,8 @@ export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 export const DEFAULT_CATEGORY: SettingsCategory = "general";
 
 let last: SettingsCategory = DEFAULT_CATEGORY;
+const categoryListeners = new Set<(category: SettingsCategory) => void>();
+let focusUpdatePending = false;
 
 export function isSettingsCategory(value: unknown): value is SettingsCategory {
   return typeof value === "string" && (SETTINGS_CATEGORIES as readonly string[]).includes(value);
@@ -18,8 +20,26 @@ export function getLastCategory(): SettingsCategory {
 
 /** Remember a category; unknown values are ignored. Also used to open Settings at a given category. */
 export function setLastCategory(value: unknown): SettingsCategory {
-  if (isSettingsCategory(value)) last = value;
+  if (isSettingsCategory(value)) {
+    last = value;
+    for (const listener of categoryListeners) listener(last);
+  }
   return last;
+}
+
+export function subscribeCategory(listener: (category: SettingsCategory) => void): () => void {
+  categoryListeners.add(listener);
+  return () => { categoryListeners.delete(listener); };
+}
+
+export function requestUpdateFocus(): void {
+  focusUpdatePending = true;
+}
+
+export function consumeUpdateFocus(): boolean {
+  const pending = focusUpdatePending;
+  focusUpdatePending = false;
+  return pending;
 }
 
 /** Next category for a navigation key, or null when the key does not move. Wraps around. */
