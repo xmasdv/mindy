@@ -1,10 +1,12 @@
 {
-  "title": "Mindy — Live Product Tour",
-  "version": 2,
+  "title": "Mindy — Full-Bleed Live Product Tour",
+  "version": 3,
   "fps": 30,
+  "source_width": 2560,
+  "source_height": 1440,
   "width": 1920,
   "height": 1080,
-  "duration_s": 48.0,
+  "duration_s": 56.0,
   "bpm": 120,
   "palette": {
     "canvas": "#F4F7F8",
@@ -17,62 +19,80 @@
       "id": "beat1_unified",
       "frame": 0,
       "time_s": 0.0,
-      "end_s": 8.0,
+      "end_s": 7.0,
       "kind": "chapter",
       "label": "All accounts, one inbox",
-      "clip": "clip1_unified.webm",
-      "clip_span_s": 9.2
+      "sub": "Unified inbox, account badges & Favorites",
+      "card_corner": "bottom-right",
+      "clip": "clip1_unified"
     },
     {
-      "id": "beat2_organize",
-      "frame": 240,
-      "time_s": 8.0,
-      "end_s": 16.0,
+      "id": "beat2_cross_move",
+      "frame": 210,
+      "time_s": 7.0,
+      "end_s": 15.0,
       "kind": "chapter",
-      "label": "Organize in seconds",
-      "clip": "clip2_organize.webm",
-      "clip_span_s": 9.5
+      "label": "Move across accounts & undo",
+      "sub": "Pick any account folder or press Undo",
+      "card_corner": "top-right",
+      "clip": "clip2_cross_move"
     },
     {
-      "id": "beat3_privacy",
-      "frame": 480,
-      "time_s": 16.0,
-      "end_s": 24.0,
+      "id": "beat3_rules",
+      "frame": 450,
+      "time_s": 15.0,
+      "end_s": 23.0,
       "kind": "chapter",
-      "label": "Privacy you can see",
-      "clip": "clip3_privacy.webm",
-      "clip_span_s": 7.3
+      "label": "Create automatic rules",
+      "sub": "Sort incoming mail by sender or subject",
+      "card_corner": "bottom-left",
+      "clip": "clip3_rules"
     },
     {
-      "id": "beat4_reply",
-      "frame": 720,
-      "time_s": 24.0,
+      "id": "beat4_signatures_reply",
+      "frame": 690,
+      "time_s": 23.0,
       "end_s": 32.0,
       "kind": "chapter",
-      "label": "Reply without fear",
-      "clip": "clip4_reply.webm",
-      "clip_span_s": 9.0
+      "label": "Custom signatures & safe reply",
+      "sub": "Per-account signatures & 5s Undo Send",
+      "card_corner": "bottom-left",
+      "clip": "clip4_signatures_reply"
     },
     {
-      "id": "beat5_search_contacts",
+      "id": "beat5_privacy",
       "frame": 960,
       "time_s": 32.0,
-      "end_s": 40.0,
+      "end_s": 39.0,
       "kind": "chapter",
-      "label": "Find everything & everyone",
-      "clip": "clip5_search_contacts.webm",
-      "clip_span_s": 7.55
+      "label": "Privacy you can see",
+      "sub": "Verified senders, blocked images & trackers",
+      "card_corner": "bottom-left",
+      "clip": "clip5_privacy"
     },
     {
-      "id": "beat6_themes_lockup",
-      "frame": 1200,
-      "time_s": 40.0,
-      "end_s": 48.0,
+      "id": "beat6_search_contacts",
+      "frame": 1170,
+      "time_s": 39.0,
+      "end_s": 47.0,
+      "kind": "chapter",
+      "label": "Global search & private contacts",
+      "sub": "Instant cross-account search & local cards",
+      "card_corner": "bottom-left",
+      "clip": "clip6_search_contacts"
+    },
+    {
+      "id": "beat7_themes_lockup",
+      "frame": 1410,
+      "time_s": 47.0,
+      "end_s": 56.0,
       "kind": "chapter",
       "label": "Made for your desk",
-      "plates": ["v12_theme_light.png", "v13_theme_dark.png", "v14_theme_aire.png", "v15_theme_brisa.png"],
-      "lockup_start_s": 44.8,
-      "lockup_hold_s": 46.5
+      "sub": "Light, Dark, Aire & Brisa themes",
+      "card_corner": "bottom-left",
+      "plates": ["theme_light.png", "theme_dark.png", "theme_aire.png", "theme_brisa.png"],
+      "lockup_start_s": 52.8,
+      "lockup_hold_s": 54.1
     }
   ]
 }
