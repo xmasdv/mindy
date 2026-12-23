@@ -150,6 +150,11 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![shell::MINIMIZED_FLAG]),
         ))
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("nav-guard")
+                .on_navigation(|_webview, url| shell::is_allowed_app_navigation(url))
+                .build(),
+        )
         .on_window_event(|window, event| {
             match event {
                 // Closing the main window either keeps Mindy in the tray or routes through quit coordination.

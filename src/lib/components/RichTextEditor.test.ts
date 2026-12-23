@@ -344,6 +344,30 @@ describe("RichTextEditor image paste and resize", () => {
     expect(screen.queryByRole("group", { name: "Image size" })).not.toBeNull();
   });
 
+  it("prevents default navigation when clicking an external link inside RawSignatureBlock or prose", async () => {
+    const rawHtml = '<table><tr><td><a href="https://dvdistribuidora.com.ar">Website</a></td></tr></table>';
+    const { container } = await setup({
+      content: '<p><a href="https://example.com">Prose link</a></p><div data-mindy-signature="raw1"></div>',
+      resolveSignature: (id: string) => (id === "raw1" ? rawHtml : null),
+    });
+
+    const sigLink = container.querySelector<HTMLAnchorElement>('[data-mindy-signature="raw1"] a')!;
+    expect(sigLink).not.toBeNull();
+    const sigClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    sigLink.dispatchEvent(sigClick);
+    expect(sigClick.defaultPrevented).toBe(true);
+
+    const sigTextClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    sigLink.firstChild!.dispatchEvent(sigTextClick);
+    expect(sigTextClick.defaultPrevented).toBe(true);
+
+    const proseLink = container.querySelector<HTMLAnchorElement>('[role="textbox"] p a')!;
+    expect(proseLink).not.toBeNull();
+    const proseClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    proseLink.dispatchEvent(proseClick);
+    expect(proseClick.defaultPrevented).toBe(true);
+  });
+
   it("calls onHtmlTextPaste when raw HTML is pasted from a code block carrying both text/plain and text/html", async () => {
     const onHtmlTextPaste = vi.fn();
     await setup({ onHtmlTextPaste });
