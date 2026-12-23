@@ -90,7 +90,7 @@
     'dlp.title': `Descargar Mindy`,
     'dlp.desc': `Descarga Mindy para Windows, Mac o Linux. Gratis y de código abierto.`,
     'dlp.h1': `Descargar Mindy`,
-    'dlp.lede': `Gratis y de código abierto. Versión <span data-version-text>1.6.0</span>.`,
+    'dlp.lede': `Gratis y de código abierto. Versión <span data-version-text>1.7.0</span>.`,
     'dlp.cards': `Descargas`,
     'dlp.yours': `Tu sistema`,
     'card.win.req': `Windows 10 u 11, de 64 bits.`,
@@ -105,11 +105,11 @@
     'card.lin.appimage': `AppImage (cualquier distribución)`,
     'card.lin.deb': `.deb (Ubuntu, Debian)`,
     'card.lin.note': `Necesita WebKitGTK 4.1 y un servicio de llavero como GNOME Keyring o KWallet. El AppImage también necesita FUSE 2 (libfuse2).`,
-    'whats.h2': `Novedades de la versión 1.6`,
-    'whats.1': `Haz clic en una dirección de correo en una página web y Mindy abre un mensaje nuevo. Los correos guardados en tu computadora también se abren en Mindy.`,
-    'whats.2': `{undo} deshace tu último movimiento, archivado, envío a correo no deseado o eliminación en esta sesión.`,
-    'whats.3': `Mira quién te escribió de verdad: una verificación de remitentes confirmados y una advertencia para nombres falsos.`,
-    'whats.4': `Las cuentas de trabajo y escuela de Microsoft 365 se pueden agregar junto a tus cuentas personales de Outlook.com y Hotmail.`,
+    'whats.h2': `Novedades de la versión 1.7`,
+    'whats.1': `Nuevo ícono turquesa en la app, barra de tareas, bandeja y notificaciones de Windows, y menús verticales ⋮ más claros en cada correo.`,
+    'whats.2': `Editor de firmas visual o en HTML con imágenes guardadas en local, clic en toda la tarjeta para editar y selector siempre visible en Mensaje nuevo.`,
+    'whats.3': `Barra del lector adaptable que muestra acciones cuando hay espacio, {print} para imprimir y un aviso claro en la ventana principal cuando hay una versión nueva.`,
+    'whats.4': `Las conversaciones ahora se mantienen sincronizadas con tu servidor, muestran destinatarios en Enviados y Borradores y funcionan con el filtro de adjuntos.`,
     'whats.all': `Todos los cambios`,
     'os.h2': `Código abierto`,
     'os.text': `El código de Mindy es público. Cualquiera puede leerlo, revisarlo y mejorarlo.`,
@@ -428,7 +428,7 @@
     }
   }
 
-  // Swap every link only when all four assets of one release are found; otherwise keep the pinned 1.6.0 links.
+  // Swap every link only when all four assets of one release are found; otherwise keep the pinned links.
   function updateFromRelease(rel) {
     var version = String((rel && rel.tag_name) || '').replace(/^v/, '');
     if (!/^\d+\.\d+\.\d+$/.test(version) || !rel || !Array.isArray(rel.assets)) return;
