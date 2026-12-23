@@ -1,12 +1,16 @@
 {
-  // Assets-only Worker that publishes the static site in ./site.
+  // Worker that publishes the static site in ./site, with a minimal script for /video/* byte-range requests.
   // Deployed by Cloudflare Workers Builds from the repository root. See docs/WEBSITE.md.
   "name": "mindy-site",
   "compatibility_date": "2026-12-22",
-  // No Worker script: every request is served from the static assets directory.
+  // Minimal Worker script used only for /video/* (Safari/iOS require 206 Partial Content for video playback).
+  "main": "./worker/index.js",
   // Paths are relative to this file.
   "assets": {
     "directory": "./site",
+    "binding": "ASSETS",
+    // Only /video/* invokes the Worker first; every other path is served directly as static assets.
+    "run_worker_first": ["/video/*"],
     // "auto-trailing-slash": "/" serves index.html and /privacy.html redirects to the clean URL /privacy.
     // ("none" was tested: it makes "/" return 404, so it is not used.)
     "html_handling": "auto-trailing-slash",
