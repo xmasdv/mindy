@@ -23,9 +23,9 @@ export function conversationToListRow(row: ConversationRow, folder: FolderRef): 
   const { uid: _uid, ...latestFields } = row.latest;
   return {
     ...latestFields,
-    to: [],
+    to: row.to ?? [],
     size: 0,
-    hasAttachments: false,
+    hasAttachments: row.hasAttachments ?? false,
     seen: !row.unread,
     flagged: row.latest.flagged,
     state: "live",

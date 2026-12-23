@@ -46,8 +46,39 @@ fn reorder_members(members: Vec<MessageRef>, sorted_uids: &[u32]) -> Vec<Message
     out
 }
 
-/// Loads the folder's cached rows (falling back to one newest server slice when
-/// the index is off or cold) and groups them into conversations.
+/// Resolves the folder's rows after syncing with the server: uses the full
+/// synced header index when enabled and matching the server's `UIDVALIDITY`,
+/// or falls back to the freshly fetched server slice when the index is off.
+fn resolve_folder_rows(
+    cache: &CacheStore,
+    account_id: &str,
+    folder: &str,
+    slice: &imap::Slice,
+) -> AppResult<(FolderRef, Vec<StoredRow>, bool)> {
+    let uv = slice.uid_validity.ok_or_else(|| {
+        AppError::Imap("The server did not report UIDVALIDITY for this folder".into())
+    })?;
+    let folder_ref = FolderRef {
+        account_id: account_id.to_owned(),
+        folder: folder.to_owned(),
+        uid_validity: uv,
+    };
+    if let Some(cached) = cache.snapshot(account_id, folder)
+        && !cached.messages.is_empty()
+        && cached.uid_validity == uv
+    {
+        let capped = cached.messages.len() >= cache::FOLDER_CAP
+            || (slice.exists as usize) > cached.messages.len();
+        return Ok((folder_ref, cached.messages, capped));
+    }
+    let rows: Vec<StoredRow> = slice.messages.iter().map(StoredRow::from_summary).collect();
+    let capped = (slice.exists as usize) > rows.len();
+    Ok((folder_ref, rows, capped))
+}
+
+/// Syncs the folder with the server (reusing the same index-sync path as
+/// `list_messages`), groups the fresh folder rows into conversations, and
+/// enriches them with `to` and `has_attachments` from the fetched summaries.
 async fn folder_conversations(
     state: &AppState,
     cache: &CacheStore,
@@ -55,47 +86,17 @@ async fn folder_conversations(
     folder: &str,
 ) -> AppResult<(FolderRef, Vec<StoredRow>, Vec<ConversationRow>)> {
     let account = state.account(account_id).await?;
-    let (folder_ref, rows, capped) = match cache.snapshot(account_id, folder) {
-        Some(cached) if !cached.messages.is_empty() && cached.uid_validity != 0 => {
-            let uv = cached.uid_validity;
-            let capped = cached.messages.len() >= cache::FOLDER_CAP;
-            (
-                FolderRef {
-                    account_id: account_id.to_owned(),
-                    folder: folder.to_owned(),
-                    uid_validity: uv,
-                },
-                cached.messages,
-                capped,
-            )
-        }
-        _ => {
-            let judge = state.judge(&account);
-            let slice = state
-                .with_session(account_id, |s, caps| {
-                    let (folder, judge) = (folder.to_owned(), judge.clone());
-                    let sync = cache.handle(account_id);
-                    Box::pin(async move {
-                        imap::list_slice(s, caps, &folder, 0, MAX_PAGE_SIZE, sync, &judge).await
-                    })
-                })
-                .await?;
-            let uv = slice.uid_validity.ok_or_else(|| {
-                AppError::Imap("The server did not report UIDVALIDITY for this folder".into())
-            })?;
-            let rows: Vec<StoredRow> = slice.messages.iter().map(StoredRow::from_summary).collect();
-            let capped = (slice.exists as usize) > rows.len();
-            (
-                FolderRef {
-                    account_id: account_id.to_owned(),
-                    folder: folder.to_owned(),
-                    uid_validity: uv,
-                },
-                rows,
-                capped,
-            )
-        }
-    };
+    let judge = state.judge(&account);
+    let slice = state
+        .with_session(account_id, |s, caps| {
+            let (folder, judge) = (folder.to_owned(), judge.clone());
+            let sync = cache.handle(account_id);
+            Box::pin(async move {
+                imap::list_slice(s, caps, &folder, 0, MAX_PAGE_SIZE, sync, &judge).await
+            })
+        })
+        .await?;
+    let (folder_ref, rows, capped) = resolve_folder_rows(cache, account_id, folder, &slice)?;
 
     if account.auth == AuthMethod::GoogleOauth && !rows.is_empty() {
         let missing: Vec<u32> = rows
@@ -123,12 +124,15 @@ async fn folder_conversations(
             pairs.into_iter().collect()
         };
         if !fetched.is_empty() || rows.iter().any(|r| r.gm_thread_id.is_some()) {
-            let grouped = conversations::group_gmail_threads(&folder_ref, &rows, &fetched, capped);
+            let mut grouped =
+                conversations::group_gmail_threads(&folder_ref, &rows, &fetched, capped);
+            conversations::enrich_from_summaries(&mut grouped, &slice.messages);
             return Ok((folder_ref, rows, grouped));
         }
     }
 
-    let grouped = conversations::group_header_fallback(&folder_ref, &rows, capped);
+    let mut grouped = conversations::group_header_fallback(&folder_ref, &rows, capped);
+    conversations::enrich_from_summaries(&mut grouped, &slice.messages);
     Ok((folder_ref, rows, grouped))
 }
 
@@ -430,5 +434,39 @@ mod tests {
             ordered.iter().map(|m| m.uid).collect::<Vec<_>>(),
             vec![3, 1, 2]
         );
+    }
+
+    /// A fixed index key, so the test needs no credential store.
+    struct TestKey;
+
+    impl crate::cache::KeyProvider for TestKey {
+        fn key(&self) -> AppResult<[u8; crate::sealed_store::KEY_LEN]> {
+            Ok([7; crate::sealed_store::KEY_LEN])
+        }
+    }
+
+    #[test]
+    fn resolve_folder_rows_uses_fresh_slice_when_cache_is_cold_or_stale() {
+        let dir = std::env::temp_dir().join(format!("mindy-conv-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = CacheStore::new(&dir, std::sync::Arc::new(TestKey));
+        let slice = imap::Slice {
+            exists: 1,
+            uid_validity: Some(42),
+            messages: vec![crate::model::MessageSummary {
+                uid: 99,
+                subject: "Fresh".into(),
+                ..Default::default()
+            }],
+        };
+
+        let (folder_ref, rows, capped) =
+            resolve_folder_rows(&cache, "acc-1", "INBOX", &slice).unwrap();
+        assert_eq!(folder_ref.uid_validity, 42);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].uid, 99);
+        assert!(!capped);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

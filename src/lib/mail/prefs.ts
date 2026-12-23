@@ -68,8 +68,8 @@ export async function setConversations(s: PrefsContext, enabled: boolean) {
   s.prefs.conversations = enabled;
   try {
     await api.setConversations(enabled);
-    if (!s.list?.unified && s.list?.current && s.refresh) {
-      void s.refresh();
+    if (!s.list?.unified && !s.list?.searchActive && s.list?.current && s.refresh) {
+      await s.refresh();
     }
   } catch (e) {
     s.prefs.conversations = before;

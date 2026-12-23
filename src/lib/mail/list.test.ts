@@ -27,11 +27,13 @@ const serverPage = (messages: ReturnType<typeof raw>[], total = messages.length)
 });
 
 const conversationRow = (uid: number, subject: string): ConversationRow => {
-  const { to: _to, size: _size, hasAttachments: _has, ...latest } = raw(uid, { subject });
+  const { to, size: _size, hasAttachments, ...latest } = raw(uid, { subject });
   return {
     key: { kind: "single", uid },
     source: "single",
     latest,
+    to,
+    hasAttachments,
     count: 2,
     unread: true,
     members: [{ accountId: "a", folder: "INBOX", uidValidity: 1, uid }],
@@ -150,5 +152,51 @@ describe("S4 cache-first & non-destructive refresh errors", () => {
     expect(mail.list.unifiedFailures).toEqual([
       expect.objectContaining({ accountId: "a", kind: "host_paused", detail: "mail.a.com", retryAfter: 45 }),
     ]);
+  });
+});
+
+describe("T5 conversation toggling and consistency", () => {
+  it("awaits folder refresh when setConversations toggles conversation mode so list state is consistent", async () => {
+    vi.spyOn(api, "setConversations").mockResolvedValue(null);
+    vi.spyOn(api, "listConversations").mockResolvedValue({
+      rows: [conversationRow(10, "Grouped thread")],
+      next: null,
+    });
+    let resolveList!: (page: MessagePage) => void;
+    vi.spyOn(api, "listMessages").mockImplementation(
+      () =>
+        new Promise<MessagePage>((resolve) => {
+          resolveList = resolve;
+        }),
+    );
+
+    mail.prefs.conversations = true;
+    await mail.selectFolder("a", "INBOX");
+    expect(mail.list.conversationMode).toBe(true);
+    expect(mail.list.messages).toHaveLength(1);
+
+    const togglePromise = mail.setConversations(false);
+    // Allow api.setConversations to resolve and start listMessages
+    await Promise.resolve();
+    resolveList(serverPage([raw(10, { subject: "Plain message" }), raw(11, { subject: "Second message" })]));
+    await togglePromise;
+
+    expect(mail.list.conversationMode).toBe(false);
+    expect(mail.list.messages.map((m) => m.subject)).toEqual(["Second message", "Plain message"]);
+  });
+
+  it("keeps unified views ungrouped even when conversations pref is toggled on", async () => {
+    vi.spyOn(api, "setConversations").mockResolvedValue(null);
+    vi.spyOn(api, "listMessages").mockResolvedValue(serverPage([raw(1, { subject: "Unified msg" })]));
+    const listConversations = vi.spyOn(api, "listConversations");
+
+    mail.prefs.conversations = false;
+    await mail.selectUnified("all");
+    expect(mail.list.conversationMode).toBe(false);
+
+    await mail.setConversations(true);
+    expect(listConversations).not.toHaveBeenCalled();
+    expect(mail.list.conversationMode).toBe(false);
+    expect(mail.list.messages.map((m) => m.subject)).toEqual(["Unified msg"]);
   });
 });

@@ -1423,7 +1423,7 @@ export const en = {
 
   // Conversations
   "conversation.settingLabel": "Group messages into conversations",
-  "conversation.settingHint": "Shows replies together as a single thread in your folder list.",
+  "conversation.settingHint": "Groups replies together within a single folder of one account. Unified views and search results stay ungrouped.",
   "conversation.count": {
     one: "{count} message",
     other: "{count} messages",

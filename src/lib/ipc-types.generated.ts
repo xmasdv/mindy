@@ -576,7 +576,15 @@ export type ConversationRow = { key: ThreadKey, source: ThreadSource,
 /**
  * Newest member in this folder.
  */
-latest: CachedRow, count: number, 
+latest: CachedRow, 
+/**
+ * Recipients of the newest member, when it was fetched in this listing (never stored in the index).
+ */
+to?: Array<Address>, 
+/**
+ * Whether the newest member has attachments, when it was fetched in this listing.
+ */
+hasAttachments?: boolean, count: number, 
 /**
  * True when any member in this folder is unread.
  */
