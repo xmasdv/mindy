@@ -8,7 +8,7 @@ use crate::compose::FileAttachment;
 use crate::error::{AppError, AppResult, invalid, not_found};
 use crate::message_ref::MessageRef;
 use crate::model::{Address, AttachmentInfo, MessageDetail, RemoteImages};
-use crate::sanitize::{sanitize_html_with, text_to_html};
+use crate::sanitize::{sanitize_draft_html_with, sanitize_html_with, text_to_html};
 use crate::trusted::SenderState;
 
 /// Reads the raw bytes of one message. The ref is checked through
@@ -81,6 +81,34 @@ pub fn parse_message(
     trusted_senders: &[String],
     is_junk: bool,
 ) -> AppResult<MessageDetail> {
+    parse_message_inner(
+        raw,
+        at,
+        allow_remote_images,
+        trusted_senders,
+        is_junk,
+        false,
+    )
+}
+
+/// Builds the composer view of a raw saved draft, keeping valid
+/// `data-mindy-signature` markers so reopened drafts preserve raw signatures.
+pub fn parse_draft_message(
+    raw: &[u8],
+    at: &MessageRef,
+    allow_remote_images: bool,
+) -> AppResult<MessageDetail> {
+    parse_message_inner(raw, at, allow_remote_images, &[], false, true)
+}
+
+fn parse_message_inner(
+    raw: &[u8],
+    at: &MessageRef,
+    allow_remote_images: bool,
+    trusted_senders: &[String],
+    is_junk: bool,
+    keep_signature_marker: bool,
+) -> AppResult<MessageDetail> {
     use base64::Engine;
     use mail_parser::{MessageParser, MimeHeaders};
 
@@ -141,7 +169,11 @@ pub fn parse_message(
         trusted_senders.contains(&email)
     });
     let allow = remote_images_allowed(is_junk, allow_remote_images, trusted);
-    let sanitized = sanitize_html_with(&html, allow);
+    let sanitized = if keep_signature_marker {
+        sanitize_draft_html_with(&html, allow)
+    } else {
+        sanitize_html_with(&html, allow)
+    };
     let remote_images = match (sanitized.remote_images, allow) {
         (false, _) => RemoteImages::None,
         (true, false) => RemoteImages::Blocked,

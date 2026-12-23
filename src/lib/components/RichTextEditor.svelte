@@ -7,8 +7,8 @@
   import StarterKit from "@tiptap/starter-kit";
   import { onMount, untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { QuotedOriginal, ResizableImage, SignatureBlock, insertSize, isSingleUnusableImageHtml, sanitizePastedHtml } from "#lib/editor/extensions";
-  import { imageFitsBudget } from "#lib/signatures";
+  import { QuotedOriginal, RawSignatureBlock, ResizableImage, SignatureBlock, insertSize, isSingleUnusableImageHtml, sanitizePastedHtml, wrapEditorGetHTML } from "#lib/editor/extensions";
+  import { imageFitsBudget, looksLikeHtmlMarkup } from "#lib/signatures";
 
   type PreparedImage = { src: string; width?: number; height?: number; name?: string };
 
@@ -31,6 +31,8 @@
     prepareImage?: (bytes: Uint8Array, name: string) => Promise<PreparedImage>;
     onchange?: (html: string) => void;
     onready?: (editor: Editor) => void;
+    /** Called when plain-text clipboard content looks like raw HTML markup. */
+    onHtmlTextPaste?: (html: string) => void;
     /** Extra toolbar controls, shown after the formatting buttons (attach). */
     extra?: Snippet;
     /** Show the formatting row (inline replies toggle it from their command bar). */
@@ -39,6 +41,8 @@
     flush?: boolean;
     /** Keep the quoted original in the document but do not show it (it is shown below the editor instead). */
     hideQuote?: boolean;
+    /** Resolves a saved signature id to its sanitized HTML for atomic raw signature blocks. */
+    resolveSignature?: (id: string) => string | null;
   }
   let {
     content,
@@ -52,10 +56,12 @@
     prepareImage: prepareClipboardImage,
     onchange,
     onready,
+    onHtmlTextPaste,
     extra,
     showToolbar = true,
     flush = false,
     hideQuote = false,
+    resolveSignature,
   }: Props = $props();
 
   let host: HTMLDivElement;
@@ -159,60 +165,77 @@
   }
 
   onMount(() => {
-    const ed = new Editor({
-      element: host,
-      content: untrack(() => content),
-      extensions: [
-        StarterKit.configure({
-          heading: false,
-          codeBlock: false,
-          code: false,
-          horizontalRule: false,
-          link: {
-            openOnClick: false,
-            autolink: true,
-            HTMLAttributes: { rel: "noopener noreferrer", target: null },
-          },
-        }),
-        ResizableImage.configure({
-          allowBase64: true,
-          inline: true,
-          resize: { enabled: true, minWidth: 32, minHeight: 32, alwaysPreserveAspectRatio: true },
-        }),
-        SignatureBlock,
-        QuotedOriginal,
-      ],
-      editorProps: {
-        attributes: { class: "prose", role: "textbox", "aria-multiline": "true", "aria-label": untrack(() => label) },
-        transformPastedHTML: (html) => sanitizePastedHtml(html, remoteImages),
-        handlePaste: (_view, event) => {
-          const cd = event.clipboardData;
-          if (!cd || disabled) return false;
-          let file: File | null = null;
-          for (const f of cd.files ?? []) {
-            if (f.type.startsWith("image/") || f.type === "") { file = f; break; }
-          }
-          if (!file && cd.items) {
-            for (const item of cd.items) {
-              if (item.kind === "file" && (item.type.startsWith("image/") || item.type === "")) {
-                file = item.getAsFile();
-                if (file) break;
+    const resolveSig = (id: string) => resolveSignature?.(id) ?? null;
+    // Wrap getHTML so saved raw-signature HTML is injected into the serialized string
+    // and never placed in a live-document DOM node during ProseMirror serialization.
+    const ed = wrapEditorGetHTML(
+      new Editor({
+        element: host,
+        content: untrack(() => content),
+        extensions: [
+          StarterKit.configure({
+            heading: false,
+            codeBlock: false,
+            code: false,
+            horizontalRule: false,
+            link: {
+              openOnClick: false,
+              autolink: true,
+              HTMLAttributes: { rel: "noopener noreferrer", target: null },
+            },
+          }),
+          ResizableImage.configure({
+            allowBase64: true,
+            inline: true,
+            resize: { enabled: true, minWidth: 32, minHeight: 32, alwaysPreserveAspectRatio: true },
+          }),
+          RawSignatureBlock.configure({
+            resolve: resolveSig,
+          }),
+          SignatureBlock,
+          QuotedOriginal,
+        ],
+        editorProps: {
+          attributes: { class: "prose", role: "textbox", "aria-multiline": "true", "aria-label": untrack(() => label) },
+          transformPastedHTML: (html) => sanitizePastedHtml(html, remoteImages),
+          handlePaste: (_view, event) => {
+            const cd = event.clipboardData;
+            if (!cd || disabled) return false;
+            const html = cd.getData?.("text/html") ?? "";
+            if (onHtmlTextPaste && !html.trim()) {
+              const plain = cd.getData?.("text/plain") ?? "";
+              if (looksLikeHtmlMarkup(plain)) {
+                event.preventDefault();
+                onHtmlTextPaste(plain);
+                return true;
               }
             }
-          }
-          if (!file) return false;
-          const html = cd.getData?.("text/html") ?? "";
-          if (html.trim() && !isSingleUnusableImageHtml(html, remoteImages)) return false;
-          event.preventDefault();
-          void insertClipboardImage(file);
-          return true;
+            let file: File | null = null;
+            for (const f of cd.files ?? []) {
+              if (f.type.startsWith("image/") || f.type === "") { file = f; break; }
+            }
+            if (!file && cd.items) {
+              for (const item of cd.items) {
+                if (item.kind === "file" && (item.type.startsWith("image/") || item.type === "")) {
+                  file = item.getAsFile();
+                  if (file) break;
+                }
+              }
+            }
+            if (!file) return false;
+            if (html.trim() && !isSingleUnusableImageHtml(html, remoteImages)) return false;
+            event.preventDefault();
+            void insertClipboardImage(file);
+            return true;
+          },
         },
-      },
-      onUpdate: ({ editor: e }) => onchange?.(e.getHTML()),
-      onTransaction: () => {
-        version++;
-      },
-    });
+        onUpdate: ({ editor: e }) => onchange?.(e.getHTML()),
+        onTransaction: () => {
+          version++;
+        },
+      }),
+      resolveSig,
+    );
     editor = ed;
     onready?.(ed);
     return () => ed.destroy();
@@ -597,5 +620,10 @@
   }
   .surface :global(.prose [data-mindy-signature]) {
     margin-top: var(--space-2);
+  }
+  .surface :global(.prose .ProseMirror-selectednode[data-mindy-signature]) {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
   }
 </style>

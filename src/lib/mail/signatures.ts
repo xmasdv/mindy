@@ -14,19 +14,21 @@ export interface SignaturesContext {
 
 /** Loads the saved signatures once; later calls reuse the result. */
 export function ensureSignatures(s: SignaturesContext): Promise<void> {
-  s.prefs.signaturesLoading ??= loadSignatures(s);
+  s.prefs.signaturesLoading ??= loadSignatures(s).then(() => {});
   return s.prefs.signaturesLoading;
 }
 
-export async function loadSignatures(s: SignaturesContext) {
+export async function loadSignatures(s: SignaturesContext): Promise<boolean> {
   try {
     const data = await api.listSignatures();
     s.prefs.signatures = data.signatures;
     s.prefs.signatureDefaults = data.defaults;
     s.prefs.signatureReplyDefaults = data.replyDefaults ?? data.defaults;
+    return true;
   } catch (e) {
     s.prefs.signaturesLoading = null;
     toasts.error(t("mail.signatures.loadFailed", { reason: userMessage(e) }));
+    return false;
   }
 }
 
@@ -64,15 +66,23 @@ export async function deleteSignature(s: SignaturesContext, id: string) {
   }
 }
 
+const pendingUndoCallbacks = new Map<string, () => void>();
+
+/** Runs the undo callback for a pending signature delete, if still active. */
+export function undoSignatureDelete(id: string) {
+  pendingUndoCallbacks.get(id)?.();
+}
+
 /**
  * Hides a signature and deletes it for real after the undo window, unless
- * the toast's Undo is used. Its defaults are cleared by the real delete.
+ * the toast's Undo (or inline Settings Undo) is used. Its defaults are cleared by the real delete.
  */
 export function softDeleteSignature(s: SignaturesContext, signature: Signature, seconds = SIGNATURE_UNDO_SECONDS) {
   const id = signature.id;
   if (s.prefs.pendingSignatureDeletes.includes(id)) return;
   s.prefs.pendingSignatureDeletes.push(id);
   const release = () => {
+    pendingUndoCallbacks.delete(id);
     s.prefs.pendingSignatureDeletes = s.prefs.pendingSignatureDeletes.filter((p) => p !== id);
   };
   // The timer is ours, not the toast's: dismissing the toast must not strand the delete.
@@ -82,10 +92,17 @@ export function softDeleteSignature(s: SignaturesContext, signature: Signature, 
       toasts.error(t("mail.signatures.deleteFailed", { reason: userMessage(e) }));
     });
   }, seconds * 1000);
-  toasts.countdown(
+  let toastId: number | null = null;
+  const undo = () => {
+    clearTimeout(timer);
+    if (toastId !== null) toasts.dismiss(toastId);
+    release();
+  };
+  pendingUndoCallbacks.set(id, undo);
+  toastId = toasts.countdown(
     () => t("mail.signatures.deleted", { name: signature.name }),
     seconds,
-    { label: t("common.undo"), run: () => { clearTimeout(timer); release(); } },
+    { label: t("common.undo"), run: undo },
   );
 }
 

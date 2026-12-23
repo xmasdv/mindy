@@ -3,7 +3,101 @@ import { mergeAttributes, Node } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import { escapeHtml } from "#lib/format";
+import { needsHtmlMode, stripNonDataImages } from "#lib/signatures";
 import type { Signature } from "#lib/types";
+
+export interface RawSignatureBlockOptions {
+  resolve: (id: string) => string | null;
+}
+
+function rawHtmlToPlainText(html: string): string {
+  if (!html.trim()) return "";
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+  doc.querySelectorAll("tr").forEach((tr) => {
+    const cells = tr.querySelectorAll(":scope > td, :scope > th");
+    cells.forEach((cell, idx) => {
+      if (idx > 0 && (cell.textContent ?? "").trim()) {
+        cell.insertAdjacentText("beforebegin", " ");
+      }
+    });
+    tr.insertAdjacentText("afterend", "\n");
+  });
+  doc.querySelectorAll("p, div, li, h1, h2, h3, h4, h5, h6, blockquote").forEach((el) => {
+    el.insertAdjacentText("afterend", "\n");
+  });
+  return (doc.body.textContent ?? "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** Atomic block node for HTML-mode signatures (tables, inline styles) resolved from saved signatures only. */
+export const RawSignatureBlock = Node.create<RawSignatureBlockOptions>({
+  name: "rawSignatureBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  defining: true,
+  addOptions() {
+    return { resolve: () => null };
+  },
+  addAttributes() {
+    return {
+      signatureId: {
+        default: "",
+        parseHTML: (el) => el.getAttribute("data-mindy-signature") ?? "",
+        renderHTML: (attrs) => ({ "data-mindy-signature": String(attrs.signatureId ?? "") }),
+      },
+    };
+  },
+  parseHTML() {
+    return [
+      {
+        tag: "div[data-mindy-signature]",
+        priority: 60,
+        getAttrs: (el) => {
+          if (typeof el === "string") return false;
+          const id = el.getAttribute("data-mindy-signature") ?? "";
+          const html = this.options.resolve(id);
+          if (html === null || !needsHtmlMode(html)) return false;
+          return { signatureId: id };
+        },
+      },
+    ];
+  },
+  renderHTML({ node }) {
+    const id = String(node.attrs.signatureId ?? "");
+    return ["div", { "data-mindy-signature": id }];
+  },
+  renderText({ node }) {
+    const id = String(node.attrs.signatureId ?? "");
+    const resolved = this.options.resolve(id);
+    return resolved ? rawHtmlToPlainText(resolved) : "";
+  },
+  addNodeView() {
+    return ({ node }) => {
+      const dom = document.createElement("div");
+      const render = (currentNode: typeof node) => {
+        const id = String(currentNode.attrs.signatureId ?? "");
+        dom.setAttribute("data-mindy-signature", id);
+        dom.contentEditable = "false";
+        const resolved = this.options.resolve(id);
+        dom.innerHTML = resolved ? stripNonDataImages(resolved) : "";
+      };
+      render(node);
+      return {
+        dom,
+        update: (updatedNode) => {
+          if (updatedNode.type !== this.type) return false;
+          render(updatedNode);
+          return true;
+        },
+      };
+    };
+  },
+});
 
 /** Wraps the signature in the message so switching signatures can replace it. */
 export const SignatureBlock = Node.create({
@@ -209,23 +303,96 @@ export function composeHtml(signature: Signature | null, quote: string, bodyHtml
   return `${bodyHtml || "<p></p>"}${signature ? signatureBlockHtml(signature) : ""}${quote ? `<div data-mindy-quote>${quote}</div>` : ""}`;
 }
 
+function isSignatureNodeName(name: string): boolean {
+  return name === "signatureBlock" || name === "rawSignatureBlock";
+}
+
 /** Replaces the signature block in the editor (or inserts it above the quote); null removes it. */
 export function applySignature(editor: Editor, signature: Signature | null) {
-  const found: { block?: { from: number; to: number }; quoteAt?: number } = {};
+  const blocks: { from: number; to: number }[] = [];
+  let quoteAt: number | undefined;
   editor.state.doc.forEach((node, offset) => {
-    if (node.type.name === "signatureBlock" && !found.block) {
-      found.block = { from: offset, to: offset + node.nodeSize };
+    if (isSignatureNodeName(node.type.name)) {
+      blocks.push({ from: offset, to: offset + node.nodeSize });
     }
-    if (node.type.name === "quotedOriginal" && found.quoteAt === undefined) found.quoteAt = offset;
+    if (node.type.name === "quotedOriginal" && quoteAt === undefined) quoteAt = offset;
   });
   const html = signature ? signatureBlockHtml(signature) : "";
-  const chain = editor.chain();
-  if (found.block) {
-    if (html) chain.insertContentAt(found.block, html).run();
-    else chain.deleteRange(found.block).run();
-  } else if (html) {
-    chain.insertContentAt(found.quoteAt ?? editor.state.doc.content.size, html).run();
+  let chain = editor.chain();
+  for (let i = blocks.length - 1; i >= 1; i--) {
+    chain = chain.deleteRange(blocks[i]);
   }
+  if (blocks.length > 0) {
+    if (html) chain.insertContentAt(blocks[0], html).run();
+    else chain.deleteRange(blocks[0]).run();
+  } else if (html) {
+    chain.insertContentAt(quoteAt ?? editor.state.doc.content.size, html).run();
+  }
+}
+
+/** Removes any `rawSignatureBlock` node (matching `signatureId` if given) from the editor. */
+export function removeRawSignature(editor: Editor, signatureId?: string): boolean {
+  const ranges: { from: number; to: number }[] = [];
+  editor.state.doc.forEach((node, offset) => {
+    if (node.type.name === "rawSignatureBlock" && (!signatureId || node.attrs.signatureId === signatureId)) {
+      ranges.push({ from: offset, to: offset + node.nodeSize });
+    }
+  });
+  if (ranges.length === 0) return false;
+  let chain = editor.chain();
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    chain = chain.deleteRange(ranges[i]);
+  }
+  return chain.run();
+}
+
+/** Removes every `rawSignatureBlock` node whose `signatureId` is not in `validIds`, returning the removed ids. */
+export function removeMissingRawSignatures(editor: Editor, validIds: ReadonlySet<string>): string[] {
+  const ranges: { from: number; to: number; id: string }[] = [];
+  editor.state.doc.forEach((node, offset) => {
+    if (node.type.name !== "rawSignatureBlock") return;
+    const id = String(node.attrs.signatureId ?? "");
+    if (!validIds.has(id)) ranges.push({ from: offset, to: offset + node.nodeSize, id });
+  });
+  if (ranges.length === 0) return [];
+  let chain = editor.chain();
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    chain = chain.deleteRange(ranges[i]);
+  }
+  chain.run();
+  return ranges.map((r) => r.id);
+}
+
+const SIGNATURE_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+const EMPTY_RAW_SIGNATURE_RE = /<div\s+data-mindy-signature="([A-Za-z0-9-]{1,64})"><\/div>/g;
+
+/**
+ * Inserts saved raw-signature HTML into empty `<div data-mindy-signature="ID"></div>`
+ * wrappers on the serialized HTML string so `getHTML()` never places saved HTML into
+ * live-document DOM nodes.
+ */
+export function injectRawSignatures(
+  html: string,
+  resolve: (id: string) => string | null,
+  isRaw: (html: string) => boolean,
+): string {
+  if (!html.includes("data-mindy-signature")) return html;
+  return html.replace(EMPTY_RAW_SIGNATURE_RE, (full, id: string) => {
+    if (!SIGNATURE_ID_RE.test(id)) return full;
+    const resolved = resolve(id);
+    if (resolved === null || !isRaw(resolved)) return full;
+    return `<div data-mindy-signature="${id}">${resolved}</div>`;
+  });
+}
+
+/**
+ * Wraps `editor.getHTML` so raw signature blocks are injected as strings after
+ * ProseMirror serialization instead of being built in DOM nodes owned by `document`.
+ */
+export function wrapEditorGetHTML(editor: Editor, resolve: (id: string) => string | null): Editor {
+  const original = editor.getHTML.bind(editor);
+  editor.getHTML = () => injectRawSignatures(original(), resolve, needsHtmlMode);
+  return editor;
 }
 
 /** Whether the editor document currently contains a quoted original node. */

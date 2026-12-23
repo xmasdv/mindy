@@ -67,7 +67,7 @@
 
   {#if c.editorReady}
     <div class="editor-wrap">
-      <RichTextEditor content={c.initialContent} label={t("compose.bodyLabel")} pickImage={api.pickInlineImage} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)}>
+      <RichTextEditor content={c.initialContent} label={t("compose.bodyLabel")} pickImage={api.pickInlineImage} resolveSignature={(id) => mail.prefs.signatures.find((s) => s.id === id)?.html ?? null} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)}>
         {#snippet extra()}
           <button class="attach" type="button" tabindex={-1} onclick={() => c.attach()} title={t("compose.attachTitle")}><Icon name="paperclip" size={15} /> {t("compose.attach")}</button>
           {#if hasQuote}
@@ -94,13 +94,23 @@
       {:else if c.draftStatus === "saved"}{t("compose.draftSaved")}
       {:else if c.draftStatus === "error"}<span class="warn">{t("compose.draftNotSaved")} {c.draftError}</span>{/if}
     </span>
-    {#if mail.prefs.signatures.length}
-      <!-- In the footer, after the body: it no longer sits between Subject and the text on Tab. -->
-      <span class="sig">
-        <span class="sig-label" aria-hidden="true">{t("compose.signature")}</span>
-        <ThemedSelect variant="field" label={t("compose.signature")} value={c.signatureId} options={[{ value: "", label: t("compose.noSignature") }, ...mail.prefs.signatures.map((s) => ({ value: s.id, label: s.name }))]} disabled={!c.editorReady} onchange={(v) => c.chooseSignature(v)} />
-      </span>
-    {/if}
+    <!-- In the footer, after the body: it no longer sits between Subject and the text on Tab. -->
+    <span class="sig">
+      <span class="sig-label" aria-hidden="true">{t("compose.signature")}</span>
+      <ThemedSelect
+        variant="field"
+        label={t("compose.signature")}
+        value={c.signatureId}
+        options={[
+          { value: "", label: t("compose.noSignature") },
+          ...(mail.prefs.signatures.length
+            ? mail.prefs.signatures.map((s) => ({ value: s.id, label: s.name }))
+            : [{ value: "__none__", label: t("compose.noSignaturesSaved") }]),
+        ]}
+        disabled={!c.editorReady}
+        onchange={(v) => { if (v !== "__none__") c.chooseSignature(v); }}
+      />
+    </span>
   </footer>
 
   <ComposerDrop {c} />
@@ -215,8 +225,9 @@
   }
   footer {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--space-2) var(--space-3);
     padding: var(--space-3) var(--space-5);
     border-top: 1px solid var(--border-subtle);
     background: var(--surface-subtle);
@@ -228,11 +239,12 @@
     white-space: nowrap;
   }
   .sig {
-    flex: none;
+    flex: 0 1 200px;
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    width: 220px;
+    min-width: 140px;
+    max-width: 220px;
     color: var(--text-secondary);
     font-size: var(--text-sm);
   }
@@ -246,6 +258,7 @@
     width: auto;
   }
   .draft-status {
+    flex-shrink: 1;
     min-width: 0;
     max-width: 240px;
     overflow: hidden;
@@ -253,5 +266,10 @@
     white-space: nowrap;
     color: var(--text-secondary);
     font-size: var(--text-sm);
+  }
+  @media (max-width: 640px) {
+    .hint {
+      display: none;
+    }
   }
 </style>

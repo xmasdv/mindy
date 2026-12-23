@@ -326,7 +326,11 @@ enum Images {
 }
 
 /// Builds a cleaner. `seen_remote` is set when an http(s) image source is met.
-fn cleaner(images: Images, seen_remote: Arc<AtomicBool>) -> ammonia::Builder<'static> {
+fn cleaner(
+    images: Images,
+    seen_remote: Arc<AtomicBool>,
+    keep_signature_marker: bool,
+) -> ammonia::Builder<'static> {
     let mut tag_attributes = HashMap::new();
     tag_attributes.insert("a", HashSet::from(["href", "name"]));
     tag_attributes.insert("img", HashSet::from(["src", "alt"]));
@@ -334,6 +338,9 @@ fn cleaner(images: Images, seen_remote: Arc<AtomicBool>) -> ammonia::Builder<'st
     tag_attributes.insert("ol", HashSet::from(["start", "type"]));
     tag_attributes.insert("td", HashSet::from(["nowrap"]));
     tag_attributes.insert("th", HashSet::from(["nowrap", "scope"]));
+    if keep_signature_marker {
+        tag_attributes.insert("div", HashSet::from(["data-mindy-signature"]));
+    }
 
     let mut builder = ammonia::Builder::empty();
     builder
@@ -346,7 +353,14 @@ fn cleaner(images: Images, seen_remote: Arc<AtomicBool>) -> ammonia::Builder<'st
         .link_rel(Some("noopener noreferrer"))
         .strip_comments(true)
         .attribute_filter(move |element, attribute, value| {
-            filter_attribute(element, attribute, value, images, &seen_remote)
+            filter_attribute(
+                element,
+                attribute,
+                value,
+                images,
+                &seen_remote,
+                keep_signature_marker,
+            )
         });
     if images == Images::Remote {
         // Remote images must never leak the page or the reader as referrer.
@@ -391,18 +405,30 @@ fn canonicalize_data_image(trimmed: &str) -> Option<String> {
     Some(format!("data:{mime};base64,{compact}"))
 }
 
+fn is_valid_signature_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 fn filter_attribute<'u>(
     element: &str,
     attribute: &str,
     value: &'u str,
     images: Images,
     seen_remote: &AtomicBool,
+    keep_signature_marker: bool,
 ) -> Option<Cow<'u, str>> {
     // HTML strips only ASCII whitespace around URL attributes; a trailing
     // non-breaking space is part of the address and must survive.
     let trimmed = value.trim_matches(|c: char| c.is_ascii_whitespace());
     let lower = trimmed.to_ascii_lowercase();
     match (element, attribute) {
+        ("div", "data-mindy-signature") => {
+            (keep_signature_marker && is_valid_signature_id(value)).then_some(Cow::Borrowed(value))
+        }
         // HTML the user writes (outgoing mail, signatures): only canonical png/jpeg/gif/webp
         // base64 images, so the size limit and the cid extraction see every one of them.
         ("img", "src") if lower.starts_with("data:") && images == Images::HttpsOnly => {
@@ -445,6 +471,20 @@ fn filter_attribute<'u>(
 /// resource are dropped either way. Links keep `http`, `https`, and `mailto`
 /// targets so the UI can open them externally.
 pub fn sanitize_html_with(html: &str, allow_remote_images: bool) -> Sanitized {
+    sanitize_html_with_options(html, allow_remote_images, false)
+}
+
+/// Like [`sanitize_html_with`], but keeps valid `data-mindy-signature` markers
+/// on `div` elements when reopening a saved draft in the composer.
+pub fn sanitize_draft_html_with(html: &str, allow_remote_images: bool) -> Sanitized {
+    sanitize_html_with_options(html, allow_remote_images, true)
+}
+
+fn sanitize_html_with_options(
+    html: &str,
+    allow_remote_images: bool,
+    keep_signature_marker: bool,
+) -> Sanitized {
     let seen = Arc::new(AtomicBool::new(false));
     let (html, trackers) = sanitize_document(
         html,
@@ -454,6 +494,7 @@ pub fn sanitize_html_with(html: &str, allow_remote_images: bool) -> Sanitized {
             Images::Inline
         },
         seen.clone(),
+        keep_signature_marker,
     );
     Sanitized {
         html,
@@ -471,10 +512,33 @@ pub fn sanitize_html(html: &str) -> String {
 /// [`sanitize_html`], but `https` images are kept because the sender chose
 /// them. Scripts, forms, frames, event handlers and remote CSS stay removed.
 pub fn sanitize_signature_html(html: &str) -> String {
-    sanitize_document(html, Images::HttpsOnly, Arc::new(AtomicBool::new(false))).0
+    sanitize_document(
+        html,
+        Images::HttpsOnly,
+        Arc::new(AtomicBool::new(false)),
+        false,
+    )
+    .0
 }
 
-fn sanitize_document(html: &str, images: Images, seen: Arc<AtomicBool>) -> (String, u32) {
+/// Like [`sanitize_signature_html`], but keeps valid `data-mindy-signature`
+/// markers on `div` elements when saving a draft.
+pub fn sanitize_draft_body_html(html: &str) -> String {
+    sanitize_document(
+        html,
+        Images::HttpsOnly,
+        Arc::new(AtomicBool::new(false)),
+        true,
+    )
+    .0
+}
+
+fn sanitize_document(
+    html: &str,
+    images: Images,
+    seen: Arc<AtomicBool>,
+    keep_signature_marker: bool,
+) -> (String, u32) {
     let mut styles = Vec::new();
     let mut trackers: u32 = 0;
     let mut stripped_html: Option<String> = None;
@@ -505,7 +569,9 @@ fn sanitize_document(html: &str, images: Images, seen: Arc<AtomicBool>) -> (Stri
         }
     }
     let input = stripped_html.as_deref().unwrap_or(html);
-    let clean = cleaner(images, seen).clean(input).to_string();
+    let clean = cleaner(images, seen, keep_signature_marker)
+        .clean(input)
+        .to_string();
     let document = dom_query::Document::fragment(clean);
     document.select("img:not([src])").remove();
     let body = document.html_root().inner_html().to_string();
@@ -1471,5 +1537,48 @@ mod tests {
         let nl_blocked = sanitize_html_with(NEWSLETTER, false);
         assert!(nl_blocked.remote_images);
         assert_eq!(nl_blocked.trackers, 1);
+    }
+
+    #[test]
+    fn signature_marker_is_kept_only_for_drafts_with_valid_id_on_div() {
+        let html =
+            r#"<div data-mindy-signature="sig-123"><table><tr><td>Ana</td></tr></table></div>"#;
+        let saved_draft = sanitize_draft_body_html(html);
+        assert!(
+            saved_draft.contains(r#"data-mindy-signature="sig-123""#),
+            "{saved_draft}"
+        );
+
+        let read_draft = sanitize_draft_html_with(html, false).html;
+        assert!(
+            read_draft.contains(r#"data-mindy-signature="sig-123""#),
+            "{read_draft}"
+        );
+
+        let sent = sanitize_signature_html(html);
+        assert!(!sent.contains("data-mindy-signature"), "{sent}");
+
+        let incoming = sanitize_html_with(html, false).html;
+        assert!(!incoming.contains("data-mindy-signature"), "{incoming}");
+
+        let invalid_chars =
+            sanitize_draft_body_html(r#"<div data-mindy-signature="bad id!"><p>Ana</p></div>"#);
+        assert!(
+            !invalid_chars.contains("data-mindy-signature"),
+            "{invalid_chars}"
+        );
+
+        let wrong_tag = sanitize_draft_body_html(r#"<p data-mindy-signature="sig-123">Ana</p>"#);
+        assert!(!wrong_tag.contains("data-mindy-signature"), "{wrong_tag}");
+
+        let too_long = format!(
+            r#"<div data-mindy-signature="{}"><p>Ana</p></div>"#,
+            "a".repeat(65)
+        );
+        let dropped_long = sanitize_draft_body_html(&too_long);
+        assert!(
+            !dropped_long.contains("data-mindy-signature"),
+            "{dropped_long}"
+        );
     }
 }

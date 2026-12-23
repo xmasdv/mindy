@@ -3,9 +3,10 @@
 // undo window, and closing. The two shells only lay it out.
 import type { Editor } from "@tiptap/core";
 import { untrack } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
 import { api, isTauri } from "#lib/api";
 import { userMessage } from "#lib/errors";
-import { applySignature, composeHtml, inlineImageBytes } from "#lib/editor/extensions";
+import { applySignature, composeHtml, inlineImageBytes, removeMissingRawSignatures } from "#lib/editor/extensions";
 import { signatureKindFor } from "#lib/signatures";
 import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
 import { plainTextToHtml } from "#lib/os-open";
@@ -184,6 +185,26 @@ export class ComposeController {
       this.editorReady = true;
     });
 
+    // Refresh saved signatures when a standalone compose window regains focus.
+    const onWindowFocus = this.windowMode && typeof window !== "undefined"
+      ? () => {
+          void mail.loadSignatures().then((ok) => {
+            if (!alive || !ok) return;
+            const validIds = new SvelteSet(mail.prefs.signatures.map((s) => s.id));
+            if (this.signatureId && !validIds.has(this.signatureId)) {
+              this.signatureId = "";
+            }
+            if (this.editor) {
+              const removed = removeMissingRawSignatures(this.editor, validIds);
+              if (this.signatureId && removed.includes(this.signatureId)) {
+                this.signatureId = "";
+              }
+            }
+          });
+        }
+      : null;
+    if (onWindowFocus) window.addEventListener("focus", onWindowFocus);
+
     // Files dropped on the window arrive as paths (best effort; Tauri only).
     let unlisten: (() => void) | undefined;
     if (isTauri) {
@@ -203,6 +224,7 @@ export class ComposeController {
     }
     return () => {
       alive = false;
+      if (onWindowFocus) window.removeEventListener("focus", onWindowFocus);
       if (this.inline) {
         mail.composer.setInlineCloser(null);
         // The reader went away (message deleted, folder changed): keep the work in the server draft.
