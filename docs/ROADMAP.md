@@ -4,12 +4,12 @@ Phases are ordered by dependency, not dates. Items in later phases are intention
 
 | Phase | Status | Theme |
 |---|---|---|
-| 1.6.0 | Current | Usable, safe-by-default, always-online multi-account IMAP client |
+| 1.7.0 | Current | Usable, safe-by-default, always-online multi-account IMAP client |
 | 2. Hardening | Next (code-signing certificates) | Trust, distribution and real-world testing |
 | 3. Next features | In progress | Online contact sync, Google Calendar, richer unified views |
 | 4. Later | Ideas | Unscheduled |
 
-## Released through 1.6.0
+## Released through 1.7.0
 
 Implemented and documented in the [user guide](USER_GUIDE.md):
 
