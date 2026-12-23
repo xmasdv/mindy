@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Insert and replace local images in the HTML signature editor:** HTML mode now has an **Insert image from file** toolbar button to embed a local image at the cursor, and failed remote image notices include a **Replace from file** button beside each URL to swap broken links (such as Dropbox links) with a local image in one click.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added

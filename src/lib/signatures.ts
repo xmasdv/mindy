@@ -171,6 +171,26 @@ export function adoptCanonical(current: string, replacements: readonly ImageRepl
 }
 
 /**
+ * Replaces every `<img>` whose `src` (trimmed of ASCII whitespace) matches
+ * `targetSrc` (trimmed of ASCII whitespace) with `replacement`. Returns the
+ * updated HTML, or null when no matching image was found.
+ */
+export function replaceImageSrc(html: string, targetSrc: string, replacement: string): string | null {
+  const target = targetSrc.replace(ASCII_SPACE_RE, "");
+  if (!html || !target) return null;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  let changed = false;
+  for (const img of doc.body.querySelectorAll("img")) {
+    const src = img.getAttribute("src");
+    if (src !== null && src.replace(ASCII_SPACE_RE, "") === target) {
+      img.setAttribute("src", replacement);
+      changed = true;
+    }
+  }
+  return changed ? doc.body.innerHTML : null;
+}
+
+/**
  * The distinct `http(s)` image sources still in a saved signature. The
  * backend embeds every image it can, so what remains failed (or was skipped).
  */
