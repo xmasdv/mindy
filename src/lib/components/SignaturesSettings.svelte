@@ -7,10 +7,12 @@
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { undoSignatureDelete } from "#lib/mail/signatures";
-  import { adoptCanonical, createAutosave, hasNonDataImage, needsHtmlMode, previewHtml, remoteImageUrls, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
+  import { insertSize } from "#lib/editor/extensions";
+  import { escapeHtml } from "#lib/format";
+  import { adoptCanonical, createAutosave, hasNonDataImage, imageFitsBudget, needsHtmlMode, previewHtml, redactImageUrl, remoteImageUrls, replaceImageSrc, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
   import type { Editor } from "@tiptap/core";
   import type { OptimizeSummary, Signature, SignatureDefaultKind } from "#lib/types";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import Icon from "./Icon.svelte";
   import SectionHeader from "./settings/SectionHeader.svelte";
@@ -49,10 +51,11 @@
   let saveState = $state<AutosaveState>("idle");
   let error = $state<string | null>(null);
   let nameInput = $state<HTMLInputElement>();
+  let htmlTextarea = $state<HTMLTextAreaElement>();
   let editorRef: Editor | null = null;
   /** Remote images that failed to embed while this sheet is open: not fetched again. */
   const failedImages = new SvelteSet<string>();
-  let imageProblems = $state<string[]>([]);
+  let imageProblems = $state<{ url?: string; message: string }[]>([]);
   let defaultError = $state<string | null>(null);
   let menu = $state<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
 
@@ -82,8 +85,15 @@
     const saved = await mail.saveSignature({ id: selectedId, name: trimmed, html: sent }, [...failedImages]);
     selectedId = saved.id;
     // What is still a link was not embedded: do not try it again in this session.
-    for (const url of remoteImageUrls(saved.html)) failedImages.add(url);
-    imageProblems = (saved.imageFailures ?? []).map((f) => `${f.url ? `${f.url}: ` : ""}${imageFailureMessage(f)}`);
+    const remainingUrls = new Set(remoteImageUrls(saved.html));
+    for (const url of remainingUrls) failedImages.add(url);
+    const newProblems = (saved.imageFailures ?? []).map((f) => ({
+      url: f.url || undefined,
+      message: `${f.url ? `${f.url}: ` : ""}${imageFailureMessage(f)}`,
+    }));
+    const seenUrls = new Set(newProblems.map((p) => p.url).filter(Boolean));
+    const stillPresent = imageProblems.filter((p) => p.url && !seenUrls.has(p.url) && failedImages.has(p.url) && remainingUrls.has(p.url));
+    imageProblems = [...stillPresent, ...newProblems];
     // Continue from the canonical HTML (images embedded), so the next save never
     // downloads an image again or turns it back into its link. If the user typed
     // meanwhile, only the embedded images are merged into the current document.
@@ -154,6 +164,71 @@
   function edited() {
     if (error && name.trim()) error = null;
     autosave.schedule();
+  }
+
+  async function insertHtmlImage() {
+    try {
+      const picked = await api.pickSignatureImage();
+      if (!picked) return;
+      if (!imageFitsBudget(html, picked.src, SIGNATURE_MAX_HTML_BYTES)) {
+        error = t("editor.imageNoSpace");
+        return;
+      }
+      const sized = insertSize(picked.width, picked.height);
+      const attrs = [
+        `src="${escapeHtml(picked.src)}"`,
+        `alt="${escapeHtml(picked.name ?? "")}"`,
+        ...(sized.width ? [`width="${sized.width}"`] : []),
+        ...(sized.height ? [`height="${sized.height}"`] : []),
+      ];
+      const tag = `<img ${attrs.join(" ")}>`;
+      if (htmlTextarea) {
+        const start = htmlTextarea.selectionStart ?? html.length;
+        const end = htmlTextarea.selectionEnd ?? html.length;
+        html = html.slice(0, start) + tag + html.slice(end);
+        const cursor = start + tag.length;
+        await tick();
+        htmlTextarea.setSelectionRange(cursor, cursor);
+        htmlTextarea.focus();
+      } else {
+        html += tag;
+      }
+      error = null;
+      edited();
+    } catch (e) {
+      error = userMessage(e);
+    }
+  }
+
+  async function replaceFailedImage(url: string) {
+    try {
+      const picked = await api.pickSignatureImage();
+      if (!picked) return;
+      if (!imageFitsBudget(replaceImageSrc(html, url, "") ?? html, picked.src, SIGNATURE_MAX_HTML_BYTES)) {
+        error = t("editor.imageNoSpace");
+        return;
+      }
+      const replaced = replaceImageSrc(html, url, picked.src);
+      if (replaced === null) return;
+      if (editorMode === "visual" && editorRef) {
+        const { from, to } = editorRef.state.selection;
+        editorRef.commands.setContent(replaced, { emitUpdate: false });
+        const end = editorRef.state.doc.content.size;
+        editorRef.commands.setTextSelection({ from: Math.min(from, end), to: Math.min(to, end) });
+        html = editorRef.getHTML();
+      } else {
+        html = replaced;
+      }
+      failedImages.delete(url);
+      for (const existing of [...failedImages]) {
+        if (redactImageUrl(existing) === url) failedImages.delete(existing);
+      }
+      imageProblems = imageProblems.filter((p) => p.url !== url);
+      error = null;
+      edited();
+    } catch (e) {
+      error = userMessage(e);
+    }
   }
 
   async function duplicate(signature: Signature) {
@@ -312,7 +387,13 @@
           {#if editorMode === "visual"}
             <RichTextEditor content={initialHtml} label={t("compose.signature")} remoteImages {failedImages} maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onHtmlTextPaste={handleHtmlTextPaste} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
           {:else}
+            <div class="html-toolbar" role="toolbar" aria-label={t("signatures.htmlTools")}>
+              <button type="button" class="btn quiet small" onclick={insertHtmlImage}>
+                <Icon name="plus" size={14} /> {t("signatures.insertImage")}
+              </button>
+            </div>
             <textarea
+              bind:this={htmlTextarea}
               class="html-editor"
               aria-label={t("signatures.mode.html")}
               bind:value={html}
@@ -330,7 +411,14 @@
             <span>{t("signatures.imageProblemsNote")}</span>
             <ul>
               {#each imageProblems as problem, i (i)}
-                <li>{problem}</li>
+                <li class="problem-item">
+                  <span>{problem.message}</span>
+                  {#if problem.url}
+                    <button type="button" class="btn quiet small" onclick={() => replaceFailedImage(problem.url!)}>
+                      {t("signatures.replaceImage")}
+                    </button>
+                  {/if}
+                </li>
               {/each}
             </ul>
           </div>
@@ -569,10 +657,18 @@
     font-size: var(--text-xs, var(--text-sm));
     color: var(--text-secondary);
   }
+  .html-toolbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 4px var(--space-2);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--surface-subtle);
+  }
   .html-editor {
     flex: 1;
+    min-height: 0;
     width: 100%;
-    height: 100%;
     padding: var(--space-3);
     border: 0;
     outline: none;
@@ -582,6 +678,15 @@
     font-family: var(--font-mono, monospace);
     font-size: var(--text-sm);
     line-height: 1.5;
+  }
+  .problem-item {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .problem-item + .problem-item {
+    margin-top: 4px;
   }
   .sheet-foot {
     flex: none;
