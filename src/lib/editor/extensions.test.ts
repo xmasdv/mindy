@@ -161,6 +161,29 @@ describe("RawSignatureBlock", () => {
     ed.destroy();
   });
 
+  it("prevents default navigation when clicking an external link inside RawSignatureBlock", () => {
+    const linkSig: Signature = {
+      id: "link1",
+      name: "Linked",
+      html: '<table><tr><td><a href="https://dvdistribuidora.com.ar"><span>Website</span></a></td></tr></table>',
+    };
+    const ed = createEditor(composeHtml(linkSig, ""), [linkSig]);
+    const span = ed.view.dom.querySelector('[data-mindy-signature="link1"] a span')!;
+    expect(span).not.toBeNull();
+    const clickEvent = new MouseEvent("click", { bubbles: true, cancelable: true });
+    span.dispatchEvent(clickEvent);
+    expect(clickEvent.defaultPrevented).toBe(true);
+
+    const auxClickEvent = new MouseEvent("auxclick", { bubbles: true, cancelable: true });
+    span.dispatchEvent(auxClickEvent);
+    expect(auxClickEvent.defaultPrevented).toBe(true);
+
+    const textClickEvent = new MouseEvent("click", { bubbles: true, cancelable: true });
+    span.firstChild!.dispatchEvent(textClickEvent);
+    expect(textClickEvent.defaultPrevented).toBe(true);
+    ed.destroy();
+  });
+
   it("serialises rawSignatureBlock in an inert document without assigning remote-bearing innerHTML on the live document", () => {
     const remoteSig: Signature = {
       id: "rem-inert",

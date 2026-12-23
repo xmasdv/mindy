@@ -92,6 +92,24 @@ pub fn compose_window_route(account_id: &str, options: Option<&ComposeWindowOpti
     format!("/compose?{}", query.finish())
 }
 
+pub(crate) fn is_allowed_app_navigation(url: &tauri::Url) -> bool {
+    // WebKit (macOS/Linux) invokes `on_navigation` for `<iframe srcdoc>` subframes
+    // used by the sanitized email reader and printing. `about:blank` stays blocked.
+    if url.as_str() == "about:srcdoc" {
+        return true;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    match (url.scheme(), url.host_str()) {
+        ("tauri", Some("localhost")) => url.port().is_none(),
+        ("http" | "https", Some("tauri.localhost")) => url.port().is_none(),
+        #[cfg(debug_assertions)]
+        ("http", Some("localhost" | "127.0.0.1")) => url.port() == Some(1420),
+        _ => false,
+    }
+}
+
 fn apply_window_chrome<'a, R: tauri::Runtime, M: Manager<R>>(
     builder: tauri::WebviewWindowBuilder<'a, R, M>,
 ) -> tauri::WebviewWindowBuilder<'a, R, M> {
@@ -124,7 +142,8 @@ pub async fn open_compose_window(
             .inner_size(760.0, 680.0)
             .min_inner_size(560.0, 480.0)
             .center()
-            .visible(true);
+            .visible(true)
+            .on_navigation(is_allowed_app_navigation);
     apply_window_chrome(builder)
         .build()
         .map_err(|e| AppError::Storage(e.to_string()))?;
@@ -193,7 +212,8 @@ pub async fn open_message_window(app: AppHandle, message: MessageRef) -> AppResu
             .inner_size(820.0, 680.0)
             .min_inner_size(560.0, 480.0)
             .center()
-            .visible(true);
+            .visible(true)
+            .on_navigation(is_allowed_app_navigation);
     apply_window_chrome(builder)
         .build()
         .map_err(|e| AppError::Storage(e.to_string()))?;
@@ -219,7 +239,8 @@ pub async fn open_local_eml_window(
             .inner_size(820.0, 680.0)
             .min_inner_size(560.0, 480.0)
             .center()
-            .visible(true);
+            .visible(true)
+            .on_navigation(is_allowed_app_navigation);
     apply_window_chrome(builder)
         .build()
         .map_err(|e| AppError::Storage(e.to_string()))?;
@@ -956,5 +977,71 @@ mod tests {
             local_eml_window_route("abc-123"),
             "/message?localEmlId=abc-123"
         );
+    }
+
+    #[test]
+    fn allowed_app_navigation_accepts_only_mindy_origins_and_srcdoc() {
+        let parse = |raw: &str| tauri::Url::parse(raw).expect(raw);
+
+        for allowed in [
+            "tauri://localhost/",
+            "tauri://localhost/compose?accountId=1",
+            "https://tauri.localhost/",
+            "http://tauri.localhost/message?uid=42",
+            "about:srcdoc",
+        ] {
+            assert!(
+                is_allowed_app_navigation(&parse(allowed)),
+                "expected {allowed} to be allowed"
+            );
+        }
+
+        #[cfg(debug_assertions)]
+        {
+            assert!(is_allowed_app_navigation(&parse("http://localhost:1420/")));
+            assert!(is_allowed_app_navigation(&parse(
+                "http://127.0.0.1:1420/compose"
+            )));
+            assert!(!is_allowed_app_navigation(&parse(
+                "http://user@localhost:1420/"
+            )));
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            assert!(!is_allowed_app_navigation(&parse("http://localhost:1420/")));
+            assert!(!is_allowed_app_navigation(&parse(
+                "http://127.0.0.1:1420/compose"
+            )));
+        }
+
+        for blocked in [
+            "https://example.com/",
+            "http://wa.me/123456",
+            "mailto:user@example.com",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "file://localhost/etc/passwd",
+            "data:text/html,<h1>hi</h1>",
+            "blob:https://tauri.localhost/550e8400-e29b-41d4-a716-446655440000",
+            "about:blank",
+            "https://tauri.localhost.evil.com/",
+            "http://tauri.localhost.evil.com/",
+            "tauri://evil.com/",
+            "tauri://localhost.evil.com/",
+            "https://tauri.localhost:9999/",
+            "http://tauri.localhost:9999/",
+            "tauri://localhost:9999/",
+            "https://user@tauri.localhost/",
+            "https://user:pass@tauri.localhost/",
+            "http://user@tauri.localhost/",
+            "tauri://user@localhost/",
+            "http://localhost:9999/",
+            "https://localhost:1420/",
+        ] {
+            assert!(
+                !is_allowed_app_navigation(&parse(blocked)),
+                "expected {blocked} to be rejected"
+            );
+        }
     }
 }

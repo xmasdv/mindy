@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - **Larger, cleaner email row actions:** removed the cramped `⋮` button from message and conversation rows (all row actions remain available via right-click context menu) and enlarged the remaining **Star** and **Delete** buttons to 28×28 px side-by-side below the date without overlapping subject or snippet text.
+### Fixed
+
+- **External links inside the composer and app shell never navigate the Mindy window:** every Tauri webview window (`main`, `compose`, `message`, `contacts`) now enforces an `on_navigation` origin allowlist rejecting non-app URLs, `RawSignatureBlock` and `RichTextEditor` prevent default link navigation on click, and the app layout blocks external `<a href>` clicks in capture phase.
 ### Added
 
 - **Insert and replace local images in the HTML signature editor:** HTML mode now has an **Insert image from file** toolbar button to embed a local image at the cursor, and failed remote image notices include a **Replace from file** button beside each URL to swap broken links (such as Dropbox links) with a local image in one click.
