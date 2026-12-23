@@ -2,7 +2,7 @@
 
 Mindy is a fast, private, always-online, open-source (MIT) desktop email client for people who juggle several accounts, built with Rust, Tauri 2, and Svelte 5. It stays simple, fast, and reliable, without feature bloat.
 
-> **Status:** version 1.7.0. Official builds are available for Windows (`.exe`, not yet Authenticode-signed), Linux (`.deb`, `.AppImage`), and macOS universal (`.dmg`, `.app.tar.gz`, ad-hoc signed).
+> **Status:** version 1.7.1. Official builds are available for Windows (`.exe`, not yet Authenticode-signed), Linux (`.deb`, `.AppImage`), and macOS universal (`.dmg`, `.app.tar.gz`, ad-hoc signed).
 
 ## Users
 

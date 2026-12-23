@@ -2,7 +2,7 @@
 
 Mindy handles mailbox content and account credentials while rendering untrusted inbound email. Security constraints apply before convenience features.
 
-> **Status:** Mindy 1.7.0. This document describes the controls implemented in the code and the known gaps; it is not a certification or an audit claim.
+> **Status:** Mindy 1.7.1. This document describes the controls implemented in the code and the known gaps; it is not a certification or an audit claim.
 
 ## Assets
 

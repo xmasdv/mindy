@@ -6,18 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Changed
+## [1.7.1] - 2026-12-23
 
-- **Larger, cleaner email row actions:** removed the cramped `⋮` button from message and conversation rows (all row actions remain available via right-click context menu) and enlarged the remaining **Star** and **Delete** buttons to 28×28 px side-by-side below the date without overlapping subject or snippet text.
-### Fixed
-
-- **External links inside the composer and app shell never navigate the Mindy window:** every Tauri webview window (`main`, `compose`, `message`, `contacts`) now enforces an `on_navigation` origin allowlist rejecting non-app URLs, `RawSignatureBlock` and `RichTextEditor` prevent default link navigation on click, and the app layout blocks external `<a href>` clicks in capture phase.
 ### Added
 
 - **Insert and replace local images in the HTML signature editor:** HTML mode now has an **Insert image from file** toolbar button to embed a local image at the cursor, and failed remote image notices include a **Replace from file** button beside each URL to swap broken links (such as Dropbox links) with a local image in one click.
+
+### Changed
+
+- **Larger, cleaner email row actions:** removed the cramped `⋮` button from message and conversation rows (all row actions remain available via right-click context menu) and enlarged the remaining **Star** and **Delete** buttons to 28×28 px side-by-side below the date without overlapping subject or snippet text.
+
 ### Fixed
 
+- **External links inside the composer and app shell never navigate the Mindy window:** every Tauri webview window (`main`, `compose`, `message`, `contacts`) now enforces an `on_navigation` origin allowlist rejecting non-app URLs (while preserving `<iframe srcdoc>` reading and printing), `RawSignatureBlock` and `RichTextEditor` prevent default link navigation on click, and the app layout blocks external `<a href>` clicks in capture phase.
 - **Modern flexbox and `object-fit` CSS in emails and signatures:** the HTML sanitizer now preserves safe, resource-free layout properties (`display: flex` / `inline-flex`, `gap`, `row-gap`, `column-gap`, `align-items`, `justify-content`, `flex-direction`, `flex-wrap`, and `object-fit`) in inline styles and stylesheets while continuing to reject `url()`, CSS functions, and invalid values.
+- **Pasting HTML copied from code blocks into signatures:** pasting raw HTML that carries both `text/plain` source and syntax-highlighted `text/html` now switches cleanly to HTML mode instead of pasting literal escaped tags into Visual mode.
 
 ## [1.7.0] - 2026-12-23
 
