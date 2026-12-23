@@ -6,7 +6,116 @@
 <title data-i18n="meta.title">Mindy: all your email accounts in one window</title>
 <link rel="icon" type="image/png" href="mindy-icon.png">
 <meta name="description" content="Mindy is a free, open-source email app for your computer. Gmail, Outlook, iCloud, Yahoo and your work email in one window, without ads." data-i18n-content="meta.desc">
+<link rel="canonical" href="https://mindy.email/">
+<link rel="alternate" hreflang="en" href="https://mindy.email/">
+<link rel="alternate" hreflang="es" href="https://mindy.email/es/">
+<link rel="alternate" hreflang="x-default" href="https://mindy.email/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mindy">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_419">
+<meta property="og:title" content="Mindy: all your email accounts in one window" data-i18n-content="meta.title">
+<meta property="og:description" content="Mindy is a free, open-source email app for your computer. Gmail, Outlook, iCloud, Yahoo and your work email in one window, without ads." data-i18n-content="meta.desc">
+<meta property="og:url" content="https://mindy.email/">
+<meta property="og:image" content="https://mindy.email/video/mindy-tour-poster-en.png">
+<meta property="og:image:width" content="1920">
+<meta property="og:image:height" content="1080">
+<meta property="og:image:alt" content="Mindy desktop email client — all your email accounts in one window">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Mindy: all your email accounts in one window" data-i18n-content="meta.title">
+<meta name="twitter:description" content="Mindy is a free, open-source email app for your computer. Gmail, Outlook, iCloud, Yahoo and your work email in one window, without ads." data-i18n-content="meta.desc">
+<meta name="twitter:image" content="https://mindy.email/video/mindy-tour-poster-en.png">
 <link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "Mindy",
+      "description": "Mindy is a free, open-source email app for your computer. Gmail, Outlook, iCloud, Yahoo and your work email in one window, without ads.",
+      "applicationCategory": "CommunicationApplication",
+      "applicationSubCategory": "Email client",
+      "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
+      "softwareVersion": "1.6.0",
+      "url": "https://mindy.email/",
+      "downloadUrl": "https://mindy.email/download",
+      "screenshot": "https://mindy.email/shots/inbox-en-light.png",
+      "image": "https://mindy.email/video/mindy-tour-poster-en.png",
+      "license": "https://github.com/xmasdv/mindy",
+      "sameAs": ["https://github.com/xmasdv/mindy"],
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "isAccessibleForFree": true,
+      "inLanguage": ["en", "es"]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Is it free? Why?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes, and it will stay free. Mindy is an open-source project made to give something back to the open-source community. No ads, and it doesn't live off your data."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does it work with my email?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes: Gmail, Outlook and Hotmail, Microsoft 365 for work, iCloud, Yahoo, and any email from your own domain or hosting."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Do I lose anything if I uninstall it?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Your email stays in your account. Mindy only shows it."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does it work without internet?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It needs a connection to read mail. Lists appear right away, then refresh."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is there a phone app?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not yet. Mindy works on Windows, Mac and Linux."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does it have a calendar?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not yet, it's coming soon."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is it really safe?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "The code is public on GitHub, so anyone can review it. Passwords are kept in your computer's secure storage, and your mail goes straight between your computer and your provider, never through Mindy."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
 </head>
 <body data-version="1.6.0">
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
@@ -19,6 +128,7 @@
     </a>
     <nav class="app-nav" aria-label="Page sections" data-i18n-aria-label="nav.label">
       <a href="#works" data-i18n="nav.works">Your email</a>
+      <a href="/features" data-i18n="nav.features">Features</a>
       <a href="#privacy" data-i18n="nav.privacy">Privacy</a>
       <a href="#faq" data-i18n="nav.faq">Questions</a>
     </nav>
@@ -36,8 +146,8 @@
   <section class="hero" id="top" aria-labelledby="hero-title">
     <div class="wrap hero-grid">
       <div>
-        <h1 id="hero-title" data-i18n="hero.h1">All your email. One simple app.</h1>
-        <p class="lede" data-i18n="hero.lede">Gmail, Outlook, iCloud, Yahoo and your business email, together on your computer. Free and without ads.</p>
+        <h1 id="hero-title" data-i18n="hero.h1">All your email in one place. Mindy.</h1>
+        <p class="lede" data-i18n="hero.lede">Mindy brings Gmail, Outlook, iCloud, Yahoo and your business email together on your computer. Free and without ads.</p>
 
         <div class="download desk" id="download">
           <a class="btn primary lg dl-primary" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe">
@@ -85,7 +195,7 @@
   <!-- 2. Works with your email -->
   <section class="works" id="works" aria-labelledby="works-title">
     <div class="wrap">
-      <h2 id="works-title" data-i18n="works.h2">Works with the email you already use</h2>
+      <h2 id="works-title" data-i18n="works.h2">Mindy works with the email you already use</h2>
       <p class="lede" data-i18n="works.lede">Personal and work accounts, side by side.</p>
       <ul class="providers">
         <li>Gmail</li>
@@ -104,6 +214,7 @@
       <div class="copy">
         <h2 id="every-title" data-i18n="every.h2">Everything in one place</h2>
         <p class="lede" data-i18n="every.lede">All your inboxes together. Search every account at once, and get a notification when new mail arrives.</p>
+        <p class="more-link"><a href="/features" data-i18n="every.more">Explore everything Mindy does →</a></p>
       </div>
       <figure class="frame">
         <picture data-shot="search">
@@ -131,7 +242,7 @@
   <section class="feature" id="mistakes" aria-labelledby="mist-title">
     <div class="wrap split flip">
       <div class="copy">
-        <h2 id="mist-title" data-i18n="mist.h2">Saves you from mistakes</h2>
+        <h2 id="mist-title" data-i18n="mist.h2">Mindy saves you from mistakes</h2>
         <ul class="points">
           <li data-i18n="mist.1"><strong>Undo send.</strong> Take back a message for 5 seconds after you press Send.</li>
           <li data-i18n="mist.2"><strong>Undo a move or delete.</strong> Press {undo} to bring it back.</li>
@@ -185,7 +296,8 @@
   <!-- 7. Final download -->
   <section class="final" id="get" aria-labelledby="cta-title">
     <div class="wrap">
-      <h2 id="cta-title" data-i18n="cta.h2">Ready when you are.</h2>
+      <img class="cta-mark" src="mindy-icon.png" width="48" height="48" alt="">
+      <h2 id="cta-title" data-i18n="cta.h2">Ready when you are. Try Mindy.</h2>
       <p class="lede" data-i18n="cta.lede">Free to download. Works on Windows, Mac and Linux.</p>
       <div class="btn-row desk">
         <a class="btn primary lg dl-primary" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe">

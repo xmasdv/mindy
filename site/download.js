@@ -16,12 +16,13 @@
     'skip': `Ir al contenido`,
     'nav.label': `Secciones de la página`,
     'nav.works': `Tu correo`,
+    'nav.features': `Por dentro`,
     'nav.privacy': `Privacidad`,
     'nav.faq': `Preguntas`,
     'nav.download': `Descargar`,
     'lang.label': `Idioma`,
-    'hero.h1': `Todos tus correos. Una sola app.`,
-    'hero.lede': `Gmail, Outlook, iCloud, Yahoo y el correo de tu negocio, juntos en tu computadora. Gratis y sin anuncios.`,
+    'hero.h1': `Todos tus correos en un solo lugar. Mindy.`,
+    'hero.lede': `Mindy reúne Gmail, Outlook, iCloud, Yahoo y el correo de tu negocio en tu computadora. Gratis y sin anuncios.`,
     'dl.win': `Descargar gratis para Windows`,
     'dl.mac': `Descargar gratis para Mac`,
     'dl.linux': `Descargar gratis para Linux`,
@@ -34,19 +35,20 @@
     'share.btn': `Compartir el link`,
     'share.ok': `Link copiado`,
     'share.fail': `Copia esta dirección:`,
-    'works.h2': `Funciona con el correo que ya usas`,
+    'works.h2': `Mindy funciona con el correo que ya usas`,
     'works.lede': `Cuentas personales y de trabajo, lado a lado.`,
     'prov.work': `Microsoft 365 para el trabajo`,
     'prov.domain': `El correo de tu propio dominio o hosting`,
     'every.h2': `Todo en un solo lugar`,
     'every.lede': `Todas tus bandejas juntas. Busca en todas tus cuentas a la vez y recibe un aviso cuando llegue correo nuevo.`,
+    'every.more': `Conoce Mindy por dentro →`,
     'alt.search': `Mindy buscando en todas las cuentas a la vez: 14 resultados para «planning» de todas las cuentas en una sola lista.`,
     'priv.h2': `Tus correos, seguros en tu servidor. Siempre.`,
     'priv.1': `<strong>Sin intermediarios.</strong> Mindy conecta tu computadora directo con tu proveedor, sin servidores en el medio. A diferencia de Outlook o Thunderbird, no descarga copias de tus mensajes ni adjuntos en tu disco: solo los muestra mientras los lees.`,
     'priv.2': `<strong>Sin anuncios.</strong> Es gratis, sin publicidad y de código abierto para que todo el mundo pueda ver cómo funciona.`,
     'priv.3': `<strong>Sin rastreo.</strong> No recolectamos ni analizamos tu actividad. Las imágenes quedan bloqueadas hasta que tú las permitas, y los rastreadores detectados se bloquean siempre.`,
     'priv.link': `Lee la política de privacidad`,
-    'mist.h2': `Te protege de los errores`,
+    'mist.h2': `Mindy te protege de los errores`,
     'mist.1': `<strong>Deshacer envío.</strong> Cancela un correo durante 5 segundos después de pulsar Enviar.`,
     'mist.2': `<strong>Deshacer un movimiento o una eliminación.</strong> Pulsa {undo} para recuperarlo.`,
     'mist.3': `<strong>Avisos.</strong> Mindy te avisa de remitentes falsos y enlaces sospechosos.`,
@@ -69,7 +71,7 @@
     'oss.line': `Gratis y de código abierto · <a href="https://github.com/xmasdv/mindy">Ver el código en GitHub</a>`,
     'dl.all': `Todas las descargas`,
     'cta.all': `Todas las descargas`,
-    'cta.h2': `Listo cuando tú lo estés.`,
+    'cta.h2': `Listo cuando tú lo estés. Prueba Mindy.`,
     'cta.lede': `Descarga gratis. Funciona en Windows, Mac y Linux.`,
     'foot.label': `Pie de página`,
     'foot.text': `Mindy · gratis y de código abierto`,
@@ -105,6 +107,7 @@
     'os.btn': `Ver el código en GitHub`,
     'os.versions': `Todas las versiones`,
     'pp.title': `Mindy — Política de privacidad`,
+    'pp.desc': `Política de privacidad de Mindy: sin telemetría, sin anuncios ni recopilación de datos. Tu correo viaja directo entre tu computadora y tu proveedor.`,
     'pp.nav.home': `Inicio`,
     'pp.nav.download': `Descargar`,
     'pp.h1': `Política de privacidad`,
@@ -164,13 +167,101 @@
     'pp.chg.h2': `Cambios en esta política`,
     'pp.chg': `Los cambios se publican en esta página y en el repositorio público del proyecto, donde cada cambio queda registrado. Si Mindy empieza algún día a manejar datos de una forma nueva, esta página se actualizará antes de publicar esa versión.`,
     'pp.contact.h2': `Contacto`,
-    'pp.contact': `Preguntas sobre privacidad: <a href="https://github.com/xmasdv/mindy/issues">abre un issue</a> en GitHub. Problemas de seguridad: sigue <a href="https://github.com/xmasdv/mindy/blob/main/SECURITY.md">SECURITY.md</a>.`
+    'pp.contact': `Preguntas sobre privacidad: <a href="https://github.com/xmasdv/mindy/issues">abre un issue</a> en GitHub. Problemas de seguridad: sigue <a href="https://github.com/xmasdv/mindy/blob/main/SECURITY.md">SECURITY.md</a>.`,
+    'ft.title': `Conoce Mindy por dentro — Funciones`,
+    'ft.desc': `Descubre todo lo que Mindy hace sin tecnicismos: bandeja unificada, organización rápida, respuestas seguras, contactos privados, bloqueo de rastreadores y temas.`,
+    'ft.h1': `Conoce Mindy por dentro`,
+    'ft.lede': `Todo lo que Mindy puede hacer, explicado en palabras claras — con capturas reales y un recorrido rápido en video.`,
+    'ft.jump.label': `Secciones de funciones`,
+    'ft.jump.tour': `Video`,
+    'ft.jump.b1': `Todas tus cuentas`,
+    'ft.jump.b2': `Organizar`,
+    'ft.jump.b8': `Reglas y firmas`,
+    'ft.jump.b3': `Leer`,
+    'ft.jump.b4': `Escribir`,
+    'ft.jump.b5': `Buscar`,
+    'ft.jump.b6': `Privacidad`,
+    'ft.jump.b7': `A tu manera`,
+    'ft.tour.h2': `Mira a Mindy en acción`,
+    'ft.tour.lede': `Mira cómo Mindy reúne tus cuentas, automatiza reglas y firmas y te protege de errores.`,
+    'ft.tour.aria': `Video de recorrido por Mindy`,
+    'ft.tour.fallback': `Tu navegador no puede reproducir este video. Puedes <a href="video/mindy-tour.mp4">descargar el video del recorrido</a> directamente.`,
+    'ft.b1.h2': `Todos tus correos en un solo lugar con Mindy`,
+    'ft.b1.lede': `Tu Gmail personal, Outlook, iCloud, Yahoo, Microsoft 365 del trabajo o tu propio dominio, lado a lado en una sola ventana.`,
+    'ft.b1.c1.alt': `Lista de mensajes de la bandeja unificada mostrando una pequeña etiqueta de color junto a cada correo.`,
+    'ft.b1.c1.h3': `Etiqueta de cuenta en cada correo`,
+    'ft.b1.c1.p': `En Todas las bandejas, cada mensaje muestra una pequeña etiqueta de color para saber al instante a qué cuenta llegó.`,
+    'ft.b1.c2.alt': `Barra lateral de Mindy con vistas rápidas de Favoritos (Todas las bandejas, No leídos, Destacados), botón para contraerla y carpetas de cuentas.`,
+    'ft.b1.c2.h3': `Favoritos, carpetas y barra lateral`,
+    'ft.b1.c2.p': `Entra directo a Favoritos (Todas las bandejas, No leídos, Destacados), recorre las carpetas de cada cuenta o contrae la barra lateral cuando quieras más espacio.`,
+    'ft.b2.h2': `Organiza en segundos`,
+    'ft.b2.lede': `Limpia tu bandeja rápido y sin miedo a hacer clic donde no debías.`,
+    'ft.b2.c1.alt': `Lista de mensajes con varios correos seleccionados, filtros rápidos (Todos, No leídos, Destacados) y botones de acción en lote.`,
+    'ft.b2.c1.h3': `Selecciona varios mensajes a la vez`,
+    'ft.b2.c1.p': `Marca varios correos o usa los filtros rápidos (Todos, No leídos, Destacados) para archivar, mover, marcar como leídos o eliminar en un solo paso.`,
+    'ft.b2.c2.alt': `Menú contextual al hacer clic derecho sobre un mensaje con opciones para responder, reenviar, destacar, marcar como no leído, mover, exportar y eliminar.`,
+    'ft.b2.c2.h3': `Clic derecho para actuar al instante`,
+    'ft.b2.c2.p': `Responde, reenvía, destaca, marca como no leído, mueve a cualquier carpeta o cuenta, exporta o elimina directo desde la lista. Al pasar el cursor también aparece un botón rápido para eliminar.`,
+    'ft.b2.c3.alt': `Barra de aviso en la parte inferior de Mindy con el botón Deshacer después de mover o eliminar un mensaje.`,
+    'ft.b2.c3.h3': `Deshaz cualquier movimiento o eliminación`,
+    'ft.b2.c3.p': `¿Moviste o borraste el correo equivocado? Pulsa Deshacer en el aviso o presiona {undo} para recuperarlo al instante.`,
+    'ft.b8.h2': `Reglas, firmas personalizadas y mover entre cuentas en Mindy`,
+    'ft.b8.lede': `Automatiza cómo se ordena tu correo entrante, personaliza tus firmas por cuenta y mueve mensajes entre cuentas.`,
+    'ft.b8.c1.alt': `Configuración de Mindy mostrando el formulario para crear una regla nueva con nombre, condiciones y acciones.`,
+    'ft.b8.c1.h3': `Crea reglas automáticas`,
+    'ft.b8.c1.p': `Crea reglas por remitente, destinatario o asunto para mover, destacar o marcar como leídos los mensajes nuevos de forma automática. Las reglas se ejecutan mientras Mindy está abierta.`,
+    'ft.b8.c2.alt': `Configuración de Mindy en Redacción mostrando firmas personalizadas, selectores de firma predeterminada para mensajes nuevos y respuestas, e identidades de remitente.`,
+    'ft.b8.c2.h3': `Crea firmas personalizadas`,
+    'ft.b8.c2.p': `Diseña firmas con formato para cada cuenta, elige firmas distintas por defecto para mensajes nuevos y respuestas, y optimiza las imágenes incluidas.`,
+    'ft.b8.c3.alt': `Menú contextual Mover a en la bandeja unificada mostrando carpetas de dos cuentas de correo distintas.`,
+    'ft.b8.c3.h3': `Mueve correos entre cuentas`,
+    'ft.b8.c3.p': `Mueve cualquier mensaje de una cuenta de correo directo a una carpeta de otra cuenta, desde el menú de clic derecho o arrastrándolo.`,
+    'ft.b3.h2': `Lee con comodidad`,
+    'ft.b3.lede': `Conversaciones claras, una ventana aparte cuando la necesitas y formas simples de guardar o imprimir.`,
+    'ft.b3.c1.alt': `Lector de mensajes mostrando una conversación agrupada con varias respuestas.`,
+    'ft.b3.c1.h3': `Conversaciones agrupadas y ventanas aparte`,
+    'ft.b3.c1.p': `Sigue todas las respuestas en un solo hilo ordenado, o abre cualquier mensaje en su propia ventana para leerlo aparte.`,
+    'ft.b3.c2.alt': `Barra de herramientas adaptable con menú de opciones adicionales mostrando Imprimir, Guardar como PDF y Exportar.`,
+    'ft.b3.c2.h3': `Barra adaptable, imprimir y guardar`,
+    'ft.b3.c2.p': `Los botones se adaptan a tu ventana y se agrupan en ··· si hay poco espacio. Pulsa {print} para imprimir o guardar como PDF, exporta en .eml o abre enlaces mailto: y archivos .eml directo en Mindy.`,
+    'ft.b4.h2': `Escribe y responde sin miedo`,
+    'ft.b4.lede': `Responde justo debajo del mensaje que lees, con una red de seguridad por si cambias de opinión.`,
+    'ft.b4.c1.alt': `Editor de respuesta integrado debajo del mensaje leído, con selector de identidad de remitente y firma.`,
+    'ft.b4.c1.h3': `Respuesta integrada, firmas e identidades`,
+    'ft.b4.c1.p': `Lee el mensaje original mientras escribes. Elige desde qué dirección o alias enviar y agrega tu firma automáticamente.`,
+    'ft.b4.c2.alt': `Aviso de envío con botón para deshacer el envío durante 5 segundos.`,
+    'ft.b4.c2.h3': `5 segundos para deshacer el envío`,
+    'ft.b4.c2.p': `¿Viste un error o olvidaste adjuntar un archivo justo al pulsar Enviar? Tienes 5 segundos para cancelar y seguir editando.`,
+    'ft.b5.h2': `Encuentra todo y a todos`,
+    'ft.b5.lede': `Busca en todas tus cuentas a la vez y guarda una libreta de contactos privada en tu computadora.`,
+    'ft.b5.c1.alt': `Barra de búsqueda global mostrando correos coincidentes de varias cuentas en una sola lista.`,
+    'ft.b5.c1.h3': `Búsqueda global en todas tus cuentas`,
+    'ft.b5.c1.p': `Escribe un nombre, asunto o palabra una sola vez y mira los resultados de todas tus cuentas en una sola lista.`,
+    'ft.b5.c2.alt': `Libreta de contactos local de Mindy mostrando detalles del contacto, grupos, notas y opciones para importar o exportar.`,
+    'ft.b5.c2.h3': `Contactos privados en tu computadora`,
+    'ft.b5.c2.p': `Guarda personas, grupos, notas y fotos en una libreta local cifrada, e importa o exporta archivos .vcf estándar cuando quieras.`,
+    'ft.b6.h2': `Privacidad y seguridad a la vista`,
+    'ft.b6.lede': `Mindy te protege en silencio y te avisa con claridad cuando algo no cuadra.`,
+    'ft.b6.c1.alt': `Barra de privacidad en un mensaje mostrando imágenes bloqueadas, rastreadores detectados bloqueados y estado de remitente verificado.`,
+    'ft.b6.c1.h3': `Imágenes bloqueadas, rastreadores fuera y remitentes verificados`,
+    'ft.b6.c1.p': `Las imágenes remotas quedan bloqueadas hasta que las permitas o confíes en el remitente, los rastreadores detectados siempre se bloquean incluso si muestras imágenes, y los remitentes verificados muestran una marca mientras los nombres falsos activan una alerta.`,
+    'ft.b6.c2.alt': `Diálogo de confirmación ante un enlace sospechoso mostrando la dirección real de destino antes de abrirlo.`,
+    'ft.b6.c2.h3': `Alerta de enlaces sospechosos y resguardo local`,
+    'ft.b6.c2.p': `Si un enlace intenta ocultar su destino real, Mindy se detiene y te pregunta antes de abrirlo. Tus mensajes y adjuntos quedan en tu servidor de correo sin copias permanentes en tu disco, y tus contraseñas viven en el almacén seguro de tu computadora.`,
+    'ft.b7.h2': `Adapta Mindy a tu manera`,
+    'ft.b7.lede': `Elige un aspecto, usa tus atajos de teclado y recibe avisos como prefieras.`,
+    'ft.b7.c1.alt': `Configuración de apariencia de Mindy mostrando los temas Claro, Oscuro, Aire, Brisa y Cristal.`,
+    'ft.b7.c1.h3': `Cinco temas, atajos conocidos y tu idioma`,
+    'ft.b7.c1.p': `Cambia entre Claro, Oscuro, Aire, Brisa y Cristal (translúcido en Windows 11). Elige atajos estilo Outlook o Gmail, usa Mindy en inglés o español, recibe notificaciones de escritorio (con acciones rápidas en Windows) y entérate cuando hay una nueva versión disponible.`,
+    'ft.cta.btn': `Descargar Mindy`
   };
 
   var root = document.documentElement;
   var body = document.body;
+  var isHttp = /^https?:$/i.test(location.protocol);
+  var onEsRoute = /^\/es(\/|$)/.test(location.pathname);
 
-  // Capture the English source once, so switching back restores it exactly.
+  // Capture the English source once (on EN routes), so switching back restores it exactly.
   var textEls = [].map.call(document.querySelectorAll('[data-i18n]'), function (el) {
     return { el: el, key: el.getAttribute('data-i18n'), en: el.innerHTML };
   });
@@ -202,20 +293,39 @@
   }
   function isPhone() { return detectOs() === 'phone'; }
 
-  // The undo shortcut shown in the text: ⌘Z on Mac, Ctrl+Z elsewhere.
+  // Keyboard shortcuts shown in the text: ⌘ on Mac, Ctrl+ elsewhere.
   function fill(str) {
-    var key = detectOs() === 'mac' ? '⌘Z' : 'Ctrl+Z';
-    return str.replace(/\{undo\}/g, '<kbd>' + key + '</kbd>');
+    var mac = detectOs() === 'mac';
+    return str
+      .replace(/\{undo\}/g, '<kbd>' + (mac ? '⌘Z' : 'Ctrl+Z') + '</kbd>')
+      .replace(/\{print\}/g, '<kbd>' + (mac ? '⌘P' : 'Ctrl+P') + '</kbd>');
+  }
+
+  function applyMacShortcuts() {
+    if (detectOs() !== 'mac') return;
+    textEls.forEach(function (t) {
+      var html = t.el.innerHTML;
+      if (html.indexOf('<kbd>Ctrl+Z</kbd>') !== -1 || html.indexOf('<kbd>Ctrl+P</kbd>') !== -1) {
+        t.el.innerHTML = html
+          .replace(/<kbd>Ctrl\+Z<\/kbd>/g, '<kbd>⌘Z</kbd>')
+          .replace(/<kbd>Ctrl\+P<\/kbd>/g, '<kbd>⌘P</kbd>');
+      }
+    });
   }
 
   // Screenshots: the language decides which set of images to load (light/dark still come from the media query).
   function showShots(lang) {
+    var assetPrefix = isHttp ? '/' : '';
     [].forEach.call(document.querySelectorAll('[data-shot]'), function (pic) {
-      var base = 'shots/' + pic.getAttribute('data-shot') + '-' + lang + '-';
+      var base = assetPrefix + 'shots/' + pic.getAttribute('data-shot') + '-' + lang + '-';
       var img = pic.querySelector('img');
       var src = pic.querySelector('source');
       if (img) img.setAttribute('src', base + 'light.png');
       if (src) src.setAttribute('srcset', base + 'dark.png');
+    });
+    [].forEach.call(document.querySelectorAll('video[data-poster]'), function (vid) {
+      var posterBase = vid.getAttribute('data-poster').replace(/^\/+/, '');
+      vid.setAttribute('poster', assetPrefix + posterBase + '-' + lang + '.png');
     });
   }
 
@@ -366,14 +476,36 @@
     });
   }
 
+  function routeForLang(lang) {
+    var path = location.pathname || '/';
+    var base = path.replace(/^\/es(?=\/|$)/, '') || '/';
+    var clean = base === '/index.html' ? '/' : base.replace(/\.html$/, '');
+    var target = lang === 'es' ? (clean === '/' ? '/es/' : '/es' + clean) : clean;
+    return target + location.search + location.hash;
+  }
+
   /* Init */
-  translate(initialLang());
+  if (onEsRoute) {
+    root.setAttribute('lang', 'es');
+    setVersion();
+    markButtons('es');
+    showShots('es');
+    applyMacShortcuts();
+  } else {
+    translate(initialLang());
+  }
 
   [].forEach.call(document.querySelectorAll('.lang [data-lang]'), function (b) {
     b.addEventListener('click', function () {
       var lang = b.getAttribute('data-lang');
       saveLang(lang);
-      translate(lang);
+      if (isHttp && ((lang === 'es' && !onEsRoute) || (lang === 'en' && onEsRoute))) {
+        location.assign(routeForLang(lang));
+        return;
+      }
+      if (!onEsRoute) {
+        translate(lang);
+      }
     });
   });
 

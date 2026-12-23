@@ -64,6 +64,7 @@ kbd { font-family: var(--font-ui); font-size: 0.9em; padding: 1px 6px; border: 1
 .app-nav { display: flex; gap: 2px; margin-left: auto; }
 .app-nav a { color: var(--nav-text-secondary); text-decoration: none; padding: 6px 10px; border-radius: var(--radius-sm); }
 .app-nav a:hover { background: var(--nav-hover); color: var(--nav-text); }
+.app-nav a[aria-current="page"] { background: var(--nav-selected); color: var(--nav-text); font-weight: 600; }
 
 /* Language switch */
 .lang { display: inline-flex; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; flex: none; }
@@ -86,6 +87,7 @@ section { padding: 72px 0; }
 h1 { font-family: var(--font-display); font-size: 48px; line-height: 1.1; margin: 0 0 var(--space-4); font-weight: 700; letter-spacing: -0.015em; }
 h2 { font-family: var(--font-display); font-size: 32px; line-height: 1.2; margin: 0 0 var(--space-3); font-weight: 700; }
 .lede { font-size: 18px; color: var(--text-secondary); max-width: 58ch; margin: 0 0 var(--space-6); }
+.cta-mark { display: block; margin: 0 auto var(--space-4); border-radius: 12px; box-shadow: var(--overlay-shadow); }
 
 /* 1. Hero */
 .hero { padding: 64px 0 48px; }
@@ -202,9 +204,43 @@ footer a { color: var(--nav-text); }
 .doc th, .doc td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border-default); }
 .doc th { color: var(--text-secondary); font-weight: 600; }
 
+/* Homepage link to /features */
+.more-link { margin: 0; font-weight: 600; }
+
+/* Features page */
+.ft-hero { padding: 64px 0 36px; }
+.ft-hero h1 { margin-bottom: var(--space-3); }
+.ft-hero .lede,
+.ft-tour .lede,
+.ft-block > .wrap > .lede,
+.works .lede,
+.final .lede { max-width: none; }
+.ft-hero .lede { margin-bottom: var(--space-5); }
+.jump-nav { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.jump-nav a { display: inline-flex; padding: 6px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--text-primary); text-decoration: none; font-size: var(--text-sm); font-weight: 600; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
+.jump-nav a:hover { background: var(--action-secondary-hover); border-color: var(--border-strong); }
+
+.ft-tour { border-top: 1px solid var(--border-subtle); padding: 56px 0 64px; }
+.video-frame { border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--canvas-inverse); overflow: hidden; box-shadow: var(--overlay-shadow-modal); aspect-ratio: 16 / 9; }
+.video-frame video { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.ft-block { border-top: 1px solid var(--border-subtle); }
+.ft-block .lede { margin-bottom: var(--space-8); }
+.feat-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 48px; align-items: center; padding: 40px 0; border-top: 1px solid var(--border-subtle); }
+.feat-row:last-child { padding-bottom: 0; }
+.feat-row.flip { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.feat-row.flip .copy { order: 2; }
+.feat-row .copy h3 { font-family: var(--font-display); font-size: 22px; line-height: 1.25; margin: 0 0 var(--space-3); font-weight: 700; }
+.feat-row .copy p { margin: 0; color: var(--text-secondary); }
+.feat-row .frame { box-shadow: var(--overlay-shadow); justify-self: start; width: fit-content; max-width: 100%; }
+.feat-wide-copy { padding-top: 32px; border-top: 1px solid var(--border-subtle); max-width: 68ch; margin-bottom: var(--space-5); }
+.feat-wide-copy h3 { font-family: var(--font-display); font-size: 22px; line-height: 1.25; margin: 0 0 var(--space-2); font-weight: 700; }
+.feat-wide-copy p { margin: 0; color: var(--text-secondary); }
+.feat-wide { box-shadow: var(--overlay-shadow); width: fit-content; max-width: 100%; }
+
 @media (max-width: 960px) {
-  .hero-grid, .split { grid-template-columns: 1fr; gap: 36px; }
-  .split.flip .copy { order: 0; }
+  .hero-grid, .split, .feat-row, .feat-row.flip { grid-template-columns: 1fr; gap: 28px; }
+  .split.flip .copy, .feat-row.flip .copy { order: 0; }
   h1 { font-size: 40px; }
   .os-cards { grid-template-columns: 1fr; }
 }
