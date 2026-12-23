@@ -71,11 +71,20 @@ describe("signature autosave", () => {
 });
 
 describe("signature preview", () => {
+  beforeEach(() => vi.stubGlobal("DOMParser", new HappyWindow().DOMParser));
+  afterEach(() => vi.unstubAllGlobals());
+
   it("drops remote images, keeps text and inline images", () => {
     const out = previewHtml('<p>Ana</p><img src="https://x.example/l.png"><img src="data:image/png;base64,AAA">');
     expect(out).toContain("Ana");
     expect(out).not.toContain("x.example");
     expect(out).toContain("data:image/png");
+  });
+
+  it("drops remote images even with tricky attributes like src=data: or > inside quotes", () => {
+    const out = previewHtml('<table><tr><td><img alt="src=data:x" title="a > b" src="https://evil.example/leak.png"><img src="data:image/png;base64,AAAA"></td></tr></table>');
+    expect(out).not.toContain("evil.example");
+    expect(out).toContain("data:image/png;base64,AAAA");
   });
 });
 

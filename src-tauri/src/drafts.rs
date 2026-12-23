@@ -406,7 +406,7 @@ pub fn parse_draft(
     draft: DraftRef,
     allow_remote_images: bool,
 ) -> AppResult<DraftDetail> {
-    let message = imap::parse_message(raw, &draft, allow_remote_images, &[], false)?;
+    let message = imap::parse_draft_message(raw, &draft, allow_remote_images)?;
     let parsed = mail_parser::MessageParser::default()
         .parse(raw)
         .ok_or_else(|| AppError::Imap("Could not read the draft".into()))?;
@@ -1323,6 +1323,27 @@ mod tests {
         assert_eq!(d.bcc[0].email, "hidden@example.com");
         assert_eq!(d.identity_id.as_deref(), Some("alias-1"));
         assert!(d.message.html.contains("Draft text"));
+
+        out.html = Some(
+            r#"<p>Body</p><div data-mindy-signature="sig-1"><table><tr><td>Ana</td></tr></table></div>"#
+                .into(),
+        );
+        let draft_raw = crate::smtp::build_draft(&account, &out, &[], Some(&identity)).unwrap();
+        let reopened = parse_draft(&draft_raw, old("a1", 2), false).unwrap();
+        assert!(
+            reopened
+                .message
+                .html
+                .contains(r#"data-mindy-signature="sig-1""#),
+            "{}",
+            reopened.message.html
+        );
+        let incoming = imap::parse_message(&draft_raw, &old("a1", 2), false, &[], false).unwrap();
+        assert!(
+            !incoming.html.contains("data-mindy-signature"),
+            "{}",
+            incoming.html
+        );
     }
 
     fn append_count(sessions: &[Vec<String>]) -> usize {
