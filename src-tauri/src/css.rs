@@ -638,4 +638,43 @@ mod tests {
             ".row { display: flex; gap: 8px; align-items: center }"
         );
     }
+
+    #[test]
+    fn gap_and_layout_properties_handle_boundaries_whitespace_comments_and_escapes() {
+        assert_eq!(
+            sanitize_inline("  GAP : 0.5rem\t10000px !IMPORTANT ; OBJECT-FIT: SCALE-DOWN ")
+                .as_deref(),
+            Some("gap: 0.5rem\t10000px !important; object-fit: scale-down")
+        );
+        assert_eq!(
+            sanitize_inline("row-gap: 0; column-gap: .5em").as_deref(),
+            Some("row-gap: 0; column-gap: .5em")
+        );
+
+        for bad in [
+            "gap: ",
+            "gap: normal",
+            "row-gap: normal",
+            "column-gap: normal",
+            "gap: 10001px",
+            "gap: 10000.5px",
+            "gap: -0",
+            "gap: -0px",
+            "gap: +8px",
+            "gap: 1..2px",
+            "gap: .px",
+            "gap: 8px\u{a0}12px",
+            "gap: /* c */ 8px",
+            "gap: 8\\70x",
+            "display: fl\\65x",
+            "display: flex /* c */",
+            "object-fit: image-set('https://evil.example/a.png' 1x)",
+            "object-fit: co\\76er",
+        ] {
+            assert_eq!(sanitize_inline(bad), None, "should reject {bad:?}");
+        }
+
+        let sheet = ".a { gap: /* c */ 8px; display: fl\\65x; object-fit: cover }";
+        assert_eq!(sanitize_stylesheet(sheet), ".a { object-fit: cover }");
+    }
 }
