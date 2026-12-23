@@ -35,8 +35,9 @@
     oncontext: (event: MouseEvent) => void;
     ontoggleflag: () => void;
     ondelete: () => void;
+    onmore?: (event: MouseEvent) => void;
   }
-  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, folderRole = null, showUnverifiedMarker = false, onpress, onchoose, onopenwindow, oncontext, ontoggleflag, ondelete }: Props = $props();
+  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, folderRole = null, showUnverifiedMarker = false, onpress, onchoose, onopenwindow, oncontext, ontoggleflag, ondelete, onmore }: Props = $props();
 
   const canDelete = $derived(rowRef(m) !== null);
   const unverifiedMarker = $derived(showListAuthenticityMarker(m.senderState, folderRole, showUnverifiedMarker));
@@ -54,6 +55,8 @@
     if (showRecipients) return m.to.length ? t("messageList.row.toRecipients", { addresses: addressListLabel(contacts.resolveAddresses(m.to)) }) : t("messageList.row.noRecipients");
     return senderLabel(contacts.resolveAddresses(m.from)) || t("messageList.row.noSender");
   }
+
+  const moreLabel = $derived(t("common.actionsFor", { name: m.subject || sender() }));
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_interactive_supports_focus -- keyboard is handled by the grid (aria-activedescendant); the row only adds pointer gestures -->
@@ -125,6 +128,20 @@
     >
       <Icon name="star" size={14} filled={m.flagged} />
     </button>
+    <button
+      type="button"
+      tabindex="-1"
+      class="more-btn"
+      aria-haspopup="menu"
+      aria-label={moreLabel}
+      title={t("common.moreActions")}
+      onclick={(event) => {
+        event.stopPropagation();
+        onmore?.(event);
+      }}
+    >
+      <Icon name="more" size={15} />
+    </button>
     {#if canDelete}
       <button
         type="button"
@@ -178,7 +195,7 @@
   }
   .row.compact .date {
     order: 5;
-    margin-inline-end: 52px;
+    margin-inline-end: 72px;
   }
   :global(.list.kbd:focus-visible) .row.cursor {
     box-shadow: inset 0 0 0 2px var(--border-focus);
@@ -377,12 +394,13 @@
   .cell.actions {
     position: absolute;
     inset-inline-end: 10px;
-    top: 31px;
-    bottom: 8px;
+    top: 29px;
+    bottom: 5px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     align-items: center;
+    gap: 1px;
   }
   .row:not(.compact):not(.no-preview) {
     min-height: 90px;
@@ -390,35 +408,41 @@
   .row.no-preview .cell.actions {
     bottom: auto;
     flex-direction: row;
-    gap: 8px;
+    gap: 4px;
   }
   .row.no-preview .line2 {
-    padding-inline-end: 52px;
+    padding-inline-end: 72px;
   }
   .row.compact .cell.actions {
     top: 50%;
     bottom: auto;
     transform: translateY(-50%);
     flex-direction: row;
-    gap: 8px;
+    gap: 4px;
   }
   .line2 {
     padding-inline-end: 22px;
   }
+  /* The preview fades out under the row buttons wherever they show (hover, focus, keyboard cursor, open row). */
   .row:hover .preview,
-  .row:focus-within .preview {
+  .row:focus-within .preview,
+  .row.cursor .preview,
+  .row.open .preview {
     mask-image: linear-gradient(to right, #000 calc(100% - 38px), transparent calc(100% - 24px));
   }
   .row:hover .preview:dir(rtl),
-  .row:focus-within .preview:dir(rtl) {
+  .row:focus-within .preview:dir(rtl),
+  .row.cursor .preview:dir(rtl),
+  .row.open .preview:dir(rtl) {
     mask-image: linear-gradient(to left, #000 calc(100% - 38px), transparent calc(100% - 24px));
   }
   .star,
+  .more-btn,
   .delete-btn {
     display: grid;
     place-items: center;
     width: 20px;
-    height: 20px;
+    height: 18px;
     margin: 0;
     padding: 0;
     border: 0;
@@ -431,6 +455,9 @@
       color var(--dur-fast) var(--ease),
       background-color var(--dur-fast) var(--ease);
   }
+  .more-btn {
+    color: var(--row-text, var(--text-primary));
+  }
   .row:hover .star,
   .row.cursor .star,
   .row.open .star,
@@ -442,6 +469,15 @@
   }
   .star.on {
     color: var(--row-flag, var(--data-flagged));
+  }
+  .row:hover .more-btn,
+  .row:focus-within .more-btn,
+  .row.cursor .more-btn,
+  .row.open .more-btn {
+    opacity: 1;
+  }
+  .more-btn:hover {
+    background: var(--action-quiet-hover);
   }
   .row:hover .delete-btn,
   .row:focus-within .delete-btn {

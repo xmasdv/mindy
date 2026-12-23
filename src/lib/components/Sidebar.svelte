@@ -613,11 +613,12 @@
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--nav-text-secondary);
+    color: var(--nav-text);
   }
   .more:hover {
     color: var(--nav-text);
     background: var(--nav-hover);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
   }
   .account-toggle:focus-visible,
   .more:focus-visible,

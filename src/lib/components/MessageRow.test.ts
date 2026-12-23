@@ -215,6 +215,54 @@ describe("MessageRow quick delete button", () => {
   });
 });
 
+describe("MessageRow more actions button", () => {
+  it("renders a more-actions button in the action cell and calls onmore without triggering row navigation", async () => {
+    const onpress = vi.fn();
+    const onchoose = vi.fn();
+    const onopenwindow = vi.fn();
+    const ontoggleflag = vi.fn();
+    const ondelete = vi.fn();
+    const onmore = vi.fn();
+    const { container } = render(MessageRow, {
+      props: {
+        message: makeRow(),
+        rowIndex: 1,
+        compact: false,
+        showRecipients: false,
+        selected: false,
+        cursor: false,
+        open: false,
+        account: null,
+        onpress,
+        onchoose,
+        onopenwindow,
+        oncontext: () => {},
+        ontoggleflag,
+        ondelete,
+        onmore,
+      },
+    });
+    const cells = within(container).getAllByRole("gridcell");
+    expect(cells).toHaveLength(2);
+    const moreBtn = within(cells[1]).getByRole("button", { name: "Actions for Anulación de cobro duplicado" });
+    expect(moreBtn.getAttribute("aria-haspopup")).toBe("menu");
+    expect(moreBtn.getAttribute("title")).toBe("More actions");
+    expect(moreBtn.getAttribute("tabindex")).toBe("-1");
+    expect(moreBtn.classList.contains("more-btn")).toBe(true);
+
+    await fireEvent.pointerDown(moreBtn, { button: 0, isPrimary: true });
+    await fireEvent.click(moreBtn);
+    await fireEvent.dblClick(moreBtn);
+
+    expect(onmore).toHaveBeenCalledTimes(1);
+    expect(onpress).not.toHaveBeenCalled();
+    expect(onchoose).not.toHaveBeenCalled();
+    expect(ontoggleflag).not.toHaveBeenCalled();
+    expect(ondelete).not.toHaveBeenCalled();
+    expect(onopenwindow).not.toHaveBeenCalled();
+  });
+});
+
 describe("MessageRow unverified sender list marker", () => {
   const baseProps = {
     rowIndex: 1,
