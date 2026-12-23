@@ -7,7 +7,7 @@
   import StarterKit from "@tiptap/starter-kit";
   import { onMount, untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { QuotedOriginal, RawSignatureBlock, ResizableImage, SignatureBlock, insertSize, isSingleUnusableImageHtml, sanitizePastedHtml } from "#lib/editor/extensions";
+  import { QuotedOriginal, RawSignatureBlock, ResizableImage, SignatureBlock, insertSize, isSingleUnusableImageHtml, sanitizePastedHtml, wrapEditorGetHTML } from "#lib/editor/extensions";
   import { imageFitsBudget, looksLikeHtmlMarkup } from "#lib/signatures";
 
   type PreparedImage = { src: string; width?: number; height?: number; name?: string };
@@ -165,71 +165,77 @@
   }
 
   onMount(() => {
-    const ed = new Editor({
-      element: host,
-      content: untrack(() => content),
-      extensions: [
-        StarterKit.configure({
-          heading: false,
-          codeBlock: false,
-          code: false,
-          horizontalRule: false,
-          link: {
-            openOnClick: false,
-            autolink: true,
-            HTMLAttributes: { rel: "noopener noreferrer", target: null },
-          },
-        }),
-        ResizableImage.configure({
-          allowBase64: true,
-          inline: true,
-          resize: { enabled: true, minWidth: 32, minHeight: 32, alwaysPreserveAspectRatio: true },
-        }),
-        RawSignatureBlock.configure({
-          resolve: (id) => resolveSignature?.(id) ?? null,
-        }),
-        SignatureBlock,
-        QuotedOriginal,
-      ],
-      editorProps: {
-        attributes: { class: "prose", role: "textbox", "aria-multiline": "true", "aria-label": untrack(() => label) },
-        transformPastedHTML: (html) => sanitizePastedHtml(html, remoteImages),
-        handlePaste: (_view, event) => {
-          const cd = event.clipboardData;
-          if (!cd || disabled) return false;
-          const html = cd.getData?.("text/html") ?? "";
-          if (onHtmlTextPaste && !html.trim()) {
-            const plain = cd.getData?.("text/plain") ?? "";
-            if (looksLikeHtmlMarkup(plain)) {
-              event.preventDefault();
-              onHtmlTextPaste(plain);
-              return true;
-            }
-          }
-          let file: File | null = null;
-          for (const f of cd.files ?? []) {
-            if (f.type.startsWith("image/") || f.type === "") { file = f; break; }
-          }
-          if (!file && cd.items) {
-            for (const item of cd.items) {
-              if (item.kind === "file" && (item.type.startsWith("image/") || item.type === "")) {
-                file = item.getAsFile();
-                if (file) break;
+    const resolveSig = (id: string) => resolveSignature?.(id) ?? null;
+    // Wrap getHTML so saved raw-signature HTML is injected into the serialized string
+    // and never placed in a live-document DOM node during ProseMirror serialization.
+    const ed = wrapEditorGetHTML(
+      new Editor({
+        element: host,
+        content: untrack(() => content),
+        extensions: [
+          StarterKit.configure({
+            heading: false,
+            codeBlock: false,
+            code: false,
+            horizontalRule: false,
+            link: {
+              openOnClick: false,
+              autolink: true,
+              HTMLAttributes: { rel: "noopener noreferrer", target: null },
+            },
+          }),
+          ResizableImage.configure({
+            allowBase64: true,
+            inline: true,
+            resize: { enabled: true, minWidth: 32, minHeight: 32, alwaysPreserveAspectRatio: true },
+          }),
+          RawSignatureBlock.configure({
+            resolve: resolveSig,
+          }),
+          SignatureBlock,
+          QuotedOriginal,
+        ],
+        editorProps: {
+          attributes: { class: "prose", role: "textbox", "aria-multiline": "true", "aria-label": untrack(() => label) },
+          transformPastedHTML: (html) => sanitizePastedHtml(html, remoteImages),
+          handlePaste: (_view, event) => {
+            const cd = event.clipboardData;
+            if (!cd || disabled) return false;
+            const html = cd.getData?.("text/html") ?? "";
+            if (onHtmlTextPaste && !html.trim()) {
+              const plain = cd.getData?.("text/plain") ?? "";
+              if (looksLikeHtmlMarkup(plain)) {
+                event.preventDefault();
+                onHtmlTextPaste(plain);
+                return true;
               }
             }
-          }
-          if (!file) return false;
-          if (html.trim() && !isSingleUnusableImageHtml(html, remoteImages)) return false;
-          event.preventDefault();
-          void insertClipboardImage(file);
-          return true;
+            let file: File | null = null;
+            for (const f of cd.files ?? []) {
+              if (f.type.startsWith("image/") || f.type === "") { file = f; break; }
+            }
+            if (!file && cd.items) {
+              for (const item of cd.items) {
+                if (item.kind === "file" && (item.type.startsWith("image/") || item.type === "")) {
+                  file = item.getAsFile();
+                  if (file) break;
+                }
+              }
+            }
+            if (!file) return false;
+            if (html.trim() && !isSingleUnusableImageHtml(html, remoteImages)) return false;
+            event.preventDefault();
+            void insertClipboardImage(file);
+            return true;
+          },
         },
-      },
-      onUpdate: ({ editor: e }) => onchange?.(e.getHTML()),
-      onTransaction: () => {
-        version++;
-      },
-    });
+        onUpdate: ({ editor: e }) => onchange?.(e.getHTML()),
+        onTransaction: () => {
+          version++;
+        },
+      }),
+      resolveSig,
+    );
     editor = ed;
     onready?.(ed);
     return () => ed.destroy();

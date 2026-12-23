@@ -69,11 +69,7 @@ export const RawSignatureBlock = Node.create<RawSignatureBlockOptions>({
   },
   renderHTML({ node }) {
     const id = String(node.attrs.signatureId ?? "");
-    const resolved = this.options.resolve(id);
-    const dom = document.implementation.createHTMLDocument("").createElement("div");
-    dom.setAttribute("data-mindy-signature", id);
-    if (resolved !== null) dom.innerHTML = resolved;
-    return dom;
+    return ["div", { "data-mindy-signature": id }];
   },
   renderText({ node }) {
     const id = String(node.attrs.signatureId ?? "");
@@ -348,6 +344,55 @@ export function removeRawSignature(editor: Editor, signatureId?: string): boolea
     chain = chain.deleteRange(ranges[i]);
   }
   return chain.run();
+}
+
+/** Removes every `rawSignatureBlock` node whose `signatureId` is not in `validIds`, returning the removed ids. */
+export function removeMissingRawSignatures(editor: Editor, validIds: ReadonlySet<string>): string[] {
+  const ranges: { from: number; to: number; id: string }[] = [];
+  editor.state.doc.forEach((node, offset) => {
+    if (node.type.name !== "rawSignatureBlock") return;
+    const id = String(node.attrs.signatureId ?? "");
+    if (!validIds.has(id)) ranges.push({ from: offset, to: offset + node.nodeSize, id });
+  });
+  if (ranges.length === 0) return [];
+  let chain = editor.chain();
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    chain = chain.deleteRange(ranges[i]);
+  }
+  chain.run();
+  return ranges.map((r) => r.id);
+}
+
+const SIGNATURE_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+const EMPTY_RAW_SIGNATURE_RE = /<div\s+data-mindy-signature="([A-Za-z0-9-]{1,64})"><\/div>/g;
+
+/**
+ * Inserts saved raw-signature HTML into empty `<div data-mindy-signature="ID"></div>`
+ * wrappers on the serialized HTML string so `getHTML()` never places saved HTML into
+ * live-document DOM nodes.
+ */
+export function injectRawSignatures(
+  html: string,
+  resolve: (id: string) => string | null,
+  isRaw: (html: string) => boolean,
+): string {
+  if (!html.includes("data-mindy-signature")) return html;
+  return html.replace(EMPTY_RAW_SIGNATURE_RE, (full, id: string) => {
+    if (!SIGNATURE_ID_RE.test(id)) return full;
+    const resolved = resolve(id);
+    if (resolved === null || !isRaw(resolved)) return full;
+    return `<div data-mindy-signature="${id}">${resolved}</div>`;
+  });
+}
+
+/**
+ * Wraps `editor.getHTML` so raw signature blocks are injected as strings after
+ * ProseMirror serialization instead of being built in DOM nodes owned by `document`.
+ */
+export function wrapEditorGetHTML(editor: Editor, resolve: (id: string) => string | null): Editor {
+  const original = editor.getHTML.bind(editor);
+  editor.getHTML = () => injectRawSignatures(original(), resolve, needsHtmlMode);
+  return editor;
 }
 
 /** Whether the editor document currently contains a quoted original node. */

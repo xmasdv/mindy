@@ -3,9 +3,10 @@
 // undo window, and closing. The two shells only lay it out.
 import type { Editor } from "@tiptap/core";
 import { untrack } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
 import { api, isTauri } from "#lib/api";
 import { userMessage } from "#lib/errors";
-import { applySignature, composeHtml, inlineImageBytes, removeRawSignature } from "#lib/editor/extensions";
+import { applySignature, composeHtml, inlineImageBytes, removeMissingRawSignatures } from "#lib/editor/extensions";
 import { signatureKindFor } from "#lib/signatures";
 import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
 import { plainTextToHtml } from "#lib/os-open";
@@ -189,10 +190,15 @@ export class ComposeController {
       ? () => {
           void mail.loadSignatures().then((ok) => {
             if (!alive || !ok) return;
-            if (this.signatureId && !mail.prefs.signatures.some((s) => s.id === this.signatureId)) {
-              const missingId = this.signatureId;
+            const validIds = new SvelteSet(mail.prefs.signatures.map((s) => s.id));
+            if (this.signatureId && !validIds.has(this.signatureId)) {
               this.signatureId = "";
-              if (this.editor) removeRawSignature(this.editor, missingId);
+            }
+            if (this.editor) {
+              const removed = removeMissingRawSignatures(this.editor, validIds);
+              if (this.signatureId && removed.includes(this.signatureId)) {
+                this.signatureId = "";
+              }
             }
           });
         }

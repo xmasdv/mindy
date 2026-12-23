@@ -924,4 +924,29 @@ describe("composer Tab path and quoted original removal", () => {
     expect(textbox.textContent).toContain("RAW-KEEP");
     expect(textbox.querySelector('[data-mindy-signature="raw1"]')).toBeTruthy();
   });
+
+  it("removes a raw signature block from a resumed draft on window focus when the signature was deleted", async () => {
+    mail.prefs.signatures = [{ id: "raw1", name: "Table", html: "<table><tr><td>RAW-DRAFT</td></tr></table>" }];
+    const listSpy = vi.spyOn(api, "listSignatures").mockResolvedValue({ signatures: [], defaults: {}, replyDefaults: {} });
+    render(ComposerTestHost, {
+      draft: {
+        ...emptyDraft("a"),
+        resume: {
+          draft: { accountId: "a", folder: "Drafts", uid: 4, uidValidity: 1 },
+          html: '<p>Hi</p><div data-mindy-signature="raw1"><table><tr><td>RAW-DRAFT</td></tr></table></div>',
+          identityId: null,
+          remoteImages: "none",
+        },
+      },
+    });
+    const dialog = await screen.findByRole("main", { name: "New message", hidden: true });
+    const textbox = await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
+    expect(textbox.textContent).toContain("RAW-DRAFT");
+    expect(textbox.querySelector('[data-mindy-signature="raw1"]')).toBeTruthy();
+
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(listSpy).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(textbox.textContent).not.toContain("RAW-DRAFT"));
+    expect(textbox.querySelector('[data-mindy-signature="raw1"]')).toBeNull();
+  });
 });
