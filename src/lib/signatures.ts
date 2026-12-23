@@ -11,9 +11,20 @@ export const SIGNATURE_UNDO_SECONDS = 6;
 /** Quiet time after the last edit before a signature is saved. */
 export const SIGNATURE_AUTOSAVE_MS = 800;
 
+const ASCII_SPACE_RE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|gif|webp);base64,/i;
+
+/**
+ * True only for a base64 raster `data:image/...` URI. Strips ASCII whitespace
+ * only, matching HTML `<img src>` URL parsing (not Unicode NBSP/BOM).
+ */
+export function isDataImageUrl(src: unknown): boolean {
+  if (typeof src !== "string") return false;
+  return SAFE_DATA_IMAGE_RE.test(src.replace(ASCII_SPACE_RE, ""));
+}
+
 function isDataImageSrc(img: Element): boolean {
-  const src = (img.getAttribute("src") ?? "").trim().toLowerCase();
-  return src.startsWith("data:");
+  return isDataImageUrl(img.getAttribute("src"));
 }
 
 /**

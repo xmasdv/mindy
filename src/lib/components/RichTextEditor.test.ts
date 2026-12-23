@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type { Editor } from "@tiptap/core";
+import { joinForward } from "@tiptap/pm/commands";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
@@ -280,5 +281,66 @@ describe("RichTextEditor image paste and resize", () => {
     expect(img).not.toBeNull();
     expect(img?.getAttribute("src")).toBe(IMAGE);
     expect(ed.view.dom.querySelector('[data-resize-wrapper]')).not.toBeNull();
+  });
+
+  it("never mounts a non-data signature image when joined out of signatureBlock, cleared, wrapper-changed, or prefixed with NBSP", async () => {
+    const realImgs = (root: ParentNode) => [...root.querySelectorAll<HTMLImageElement>("img:not(.ProseMirror-separator)")];
+    let ed!: Editor;
+    await setup({
+      content: '<p></p><div data-mindy-signature="ord1"><p>Ana <img src="https://evil.example/beacon.png"></p></div>',
+      onready: (instance: Editor) => { ed = instance; },
+    });
+    expect(realImgs(ed.view.dom)).toHaveLength(0);
+
+    // Delete on the empty line above the signature joins it into top-level prose.
+    ed.commands.setTextSelection(1);
+    joinForward(ed.state, ed.view.dispatch);
+    await tick();
+    expect(realImgs(ed.view.dom)).toHaveLength(0);
+
+    // Clear formatting lifts nodes out of signatureBlock.
+    ed.commands.setContent('<div data-mindy-signature="ord1"><p>Ana <img src="https://evil.example/beacon.png"></p></div>');
+    ed.commands.selectAll();
+    ed.commands.clearNodes();
+    ed.commands.unsetAllMarks();
+    await tick();
+    expect(realImgs(ed.view.dom)).toHaveLength(0);
+
+    // NBSP prefix before data: is not stripped by HTML URL parsing and must stay blocked.
+    ed.commands.setContent('<div data-mindy-signature="ord1"><p><img src="\u00A0data:image/png;base64,AAAA"></p></div>');
+    await tick();
+    expect(realImgs(ed.view.dom)).toHaveLength(0);
+
+    // In-place wrapper mutation turning quotedOriginal into signatureBlock must immediately unmount the live img.
+    ed.commands.setContent('<div data-mindy-quote><p>Orig <img src="https://quoted.example/pic.png"></p></div>');
+    await tick();
+    expect(realImgs(ed.view.dom)).toHaveLength(1);
+    const sigType = ed.schema.nodes.signatureBlock;
+    ed.view.dispatch(ed.state.tr.setNodeMarkup(0, sigType, { signatureId: "ord1" }));
+    await tick();
+    expect(realImgs(ed.view.dom)).toHaveLength(0);
+  });
+
+  it("shows the Image size toolbar for a live remote image inside quotedOriginal and hides it for a blocked signature image", async () => {
+    let ed!: Editor;
+    await setup({
+      content: '<p>Reply</p><div data-mindy-signature="ord1"><p><img src="https://sig.example/b.png"></p></div><div data-mindy-quote><p>Orig <img src="https://quoted.example/pic.png" width="400" height="200"></p></div>',
+      onready: (instance: Editor) => { ed = instance; },
+    });
+    const positions: number[] = [];
+    ed.state.doc.descendants((node, pos) => {
+      if (node.type.name === "image") positions.push(pos);
+    });
+    expect(positions).toHaveLength(2);
+
+    // Blocked signature image: toolbar stays hidden.
+    ed.commands.setNodeSelection(positions[0]);
+    await tick();
+    expect(screen.queryByRole("group", { name: "Image size" })).toBeNull();
+
+    // Live remote image inside quotedOriginal: toolbar shows.
+    ed.commands.setNodeSelection(positions[1]);
+    await tick();
+    expect(screen.queryByRole("group", { name: "Image size" })).not.toBeNull();
   });
 });

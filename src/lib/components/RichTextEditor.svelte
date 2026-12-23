@@ -7,7 +7,7 @@
   import StarterKit from "@tiptap/starter-kit";
   import { onMount, untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { QuotedOriginal, RawSignatureBlock, ResizableImage, SignatureBlock, insertSize, isSingleUnusableImageHtml, sanitizePastedHtml, wrapEditorGetHTML } from "#lib/editor/extensions";
+  import { QuotedOriginal, RawSignatureBlock, ResizableImage, SignatureBlock, insertSize, isImageBlockedInDoc, isSingleUnusableImageHtml, sanitizePastedHtml, wrapEditorGetHTML } from "#lib/editor/extensions";
   import { imageFitsBudget, looksLikeHtmlMarkup } from "#lib/signatures";
 
   type PreparedImage = { src: string; width?: number; height?: number; name?: string };
@@ -274,11 +274,12 @@
     return !!editor?.isActive(name);
   }
 
-  function activeDataImage(): boolean {
+  function activeResizableImage(): boolean {
     void version;
     if (!editor?.isActive("image")) return false;
-    const src = String(editor.getAttributes("image").src ?? "").trim().toLowerCase();
-    return src.startsWith("data:");
+    const { from } = editor.state.selection;
+    const src = editor.getAttributes("image").src;
+    return !isImageBlockedInDoc(editor.state.doc, from, src, remoteImages);
   }
 
   type Chain = ReturnType<Editor["chain"]>;
@@ -470,7 +471,7 @@
       {#if linkError}<span class="err" role="alert">{linkError}</span>{/if}
     </div>
   {/if}
-  {#if activeDataImage() && !disabled}
+  {#if activeResizableImage() && !disabled}
     <div class="link-bar image-bar" role="group" aria-label={t("editor.imageSize")}>
       <span class="size-label">{t("editor.imageSize")}</span>
       <button class="btn quiet small" type="button" onclick={() => applyImageScale(0.25)}>{t("editor.imageSmall")}</button>

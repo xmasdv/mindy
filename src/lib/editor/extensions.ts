@@ -3,9 +3,13 @@ import { mergeAttributes, Node } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
 import Image, { type ImageOptions } from "@tiptap/extension-image";
 import { DOMSerializer, type Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { NodeSelection, Plugin } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { escapeHtml } from "#lib/format";
-import { needsHtmlMode, stripNonDataImages } from "#lib/signatures";
+import { isDataImageUrl, needsHtmlMode, stripNonDataImages } from "#lib/signatures";
 import type { Signature } from "#lib/types";
+
+export { isDataImageUrl };
 
 export interface RawSignatureBlockOptions {
   resolve: (id: string) => string | null;
@@ -278,23 +282,36 @@ export interface ResizableImageOptions extends ImageOptions {
   registerPlaceholder?: (refresh: () => void) => () => void;
 }
 
-export function isDataImageUrl(src: unknown): boolean {
-  return typeof src === "string" && src.trim().toLowerCase().startsWith("data:");
-}
-
-function isInsideSignatureBlock(doc: ProseMirrorNode, pos: number | undefined): boolean {
-  if (typeof pos !== "number" || pos < 0 || pos > doc.content.size) return false;
+/**
+ * Fail-closed check for whether an `image` node at `pos` must render as a
+ * neutral placeholder instead of a live `<img>`. Inline `data:image/...` URIs
+ * are always allowed; non-`data:` images are allowed ONLY inside
+ * `quotedOriginal` (when `blockNonDataImages` is false) and never inside
+ * `signatureBlock`, body prose, or when `pos` is unavailable.
+ */
+export function isImageBlockedInDoc(
+  doc: ProseMirrorNode,
+  pos: number | undefined,
+  src: unknown,
+  blockNonDataImages: boolean,
+): boolean {
+  if (isDataImageUrl(src)) return false;
+  if (blockNonDataImages) return true;
+  if (typeof pos !== "number" || pos < 0 || pos > doc.content.size) return true;
   const $pos = doc.resolve(pos);
+  let inQuote = false;
   for (let d = $pos.depth; d > 0; d--) {
-    if ($pos.node(d).type.name === "signatureBlock") return true;
+    const name = $pos.node(d).type.name;
+    if (name === "signatureBlock") return true;
+    if (name === "quotedOriginal") inQuote = true;
   }
-  return false;
+  return !inQuote;
 }
 
 /**
  * Extends TipTap's Image so `width` and `height` attributes on the DOM `<img>`
  * stay in sync with `updateAttributes` when `ResizableNodeView` is active, and
- * non-`data:` signature images render as a neutral placeholder instead of a
+ * non-`data:` signature/body images render as a neutral placeholder instead of a
  * live `<img>` element.
  */
 export const ResizableImage = Image.extend<ResizableImageOptions>({
@@ -307,6 +324,48 @@ export const ResizableImage = Image.extend<ResizableImageOptions>({
       registerPlaceholder: undefined,
     };
   },
+  addProseMirrorPlugins() {
+    const { blockNonDataImages } = this.options;
+    return [
+      ...(this.parent?.() ?? []),
+      new Plugin({
+        props: {
+          // Attaching a node decoration whenever an image is blocked forces ProseMirror
+          // to call `nodeView.update()` if an ancestor wrapper changes in place (e.g.
+          // `setNodeMarkup` turning `quotedOriginal` into `signatureBlock`), so a live
+          // `<img>` is immediately destroyed and rebuilt as a placeholder.
+          decorations(state) {
+            const decos: Decoration[] = [];
+            state.doc.descendants((node, pos) => {
+              if (node.type.name === "image" && isImageBlockedInDoc(state.doc, pos, node.attrs.src, blockNonDataImages)) {
+                decos.push(Decoration.node(pos, pos + node.nodeSize, { "data-mindy-blocked": "1" }));
+              }
+            });
+            return decos.length ? DecorationSet.create(state.doc, decos) : DecorationSet.empty;
+          },
+          handleDOMEvents: {
+            dragstart(view, event) {
+              const target = event.target as HTMLElement | null;
+              if (target?.closest?.(".mindy-blocked-image")) {
+                event.preventDefault();
+                return true;
+              }
+              const sel = view.state.selection;
+              if (
+                sel instanceof NodeSelection &&
+                sel.node.type.name === "image" &&
+                isImageBlockedInDoc(view.state.doc, sel.from, sel.node.attrs.src, blockNonDataImages)
+              ) {
+                event.preventDefault();
+                return true;
+              }
+              return false;
+            },
+          },
+        },
+      }),
+    ];
+  },
   addNodeView() {
     const parent = this.parent?.();
     if (!parent) return null;
@@ -314,7 +373,7 @@ export const ResizableImage = Image.extend<ResizableImageOptions>({
     return (props) => {
       const getPos = () => (typeof props.getPos === "function" ? props.getPos() : undefined);
       const isBlocked = (node: ProseMirrorNode, pos: number | undefined) =>
-        !isDataImageUrl(node.attrs.src) && (blockNonDataImages || isInsideSignatureBlock(props.editor.state.doc, pos));
+        isImageBlockedInDoc(props.editor.state.doc, pos, node.attrs.src, blockNonDataImages);
 
       if (isBlocked(props.node, getPos())) {
         let current = props.node;
@@ -322,6 +381,7 @@ export const ResizableImage = Image.extend<ResizableImageOptions>({
         dom.className = "mindy-blocked-image";
         dom.setAttribute("role", "img");
         dom.contentEditable = "false";
+        dom.draggable = false;
         const renderPlaceholder = (node: ProseMirrorNode) => {
           const src = String(node.attrs.src ?? "");
           const info = placeholderForSrc?.(src) ?? { label: "Image not saved in the signature" };
