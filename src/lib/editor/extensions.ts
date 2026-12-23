@@ -1,7 +1,8 @@
 // TipTap building blocks shared by the composer and the signature editor.
 import { mergeAttributes, Node } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
-import Image from "@tiptap/extension-image";
+import Image, { type ImageOptions } from "@tiptap/extension-image";
+import { DOMSerializer, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { escapeHtml } from "#lib/format";
 import { needsHtmlMode, stripNonDataImages } from "#lib/signatures";
 import type { Signature } from "#lib/types";
@@ -76,9 +77,13 @@ export const RawSignatureBlock = Node.create<RawSignatureBlockOptions>({
     const resolved = this.options.resolve(id);
     return resolved ? rawHtmlToPlainText(resolved) : "";
   },
+  addStorage() {
+    return { refreshers: new Set<() => void>() };
+  },
   addNodeView() {
     return ({ node }) => {
       const dom = document.createElement("div");
+      let current = node;
       const render = (currentNode: typeof node) => {
         const id = String(currentNode.attrs.signatureId ?? "");
         dom.setAttribute("data-mindy-signature", id);
@@ -86,13 +91,19 @@ export const RawSignatureBlock = Node.create<RawSignatureBlockOptions>({
         const resolved = this.options.resolve(id);
         dom.innerHTML = resolved ? stripNonDataImages(resolved) : "";
       };
-      render(node);
+      render(current);
+      const refresh = () => render(current);
+      this.storage.refreshers.add(refresh);
       return {
         dom,
         update: (updatedNode) => {
           if (updatedNode.type !== this.type) return false;
-          render(updatedNode);
+          current = updatedNode;
+          render(current);
           return true;
+        },
+        destroy: () => {
+          this.storage.refreshers.delete(refresh);
         },
       };
     };
@@ -258,15 +269,85 @@ export function inlineImageBytes(html: string): number {
   return total;
 }
 
+export interface ResizableImageOptions extends ImageOptions {
+  /** Block every non-`data:` image in the editor (used by the signature editor). */
+  blockNonDataImages: boolean;
+  /** Returns placeholder text (and optional failed state) for a blocked image `src`. */
+  placeholderForSrc?: (src: string) => { label: string; failed?: boolean };
+  /** Registers a refresh callback for active placeholder node views. */
+  registerPlaceholder?: (refresh: () => void) => () => void;
+}
+
+export function isDataImageUrl(src: unknown): boolean {
+  return typeof src === "string" && src.trim().toLowerCase().startsWith("data:");
+}
+
+function isInsideSignatureBlock(doc: ProseMirrorNode, pos: number | undefined): boolean {
+  if (typeof pos !== "number" || pos < 0 || pos > doc.content.size) return false;
+  const $pos = doc.resolve(pos);
+  for (let d = $pos.depth; d > 0; d--) {
+    if ($pos.node(d).type.name === "signatureBlock") return true;
+  }
+  return false;
+}
+
 /**
  * Extends TipTap's Image so `width` and `height` attributes on the DOM `<img>`
- * stay in sync with `updateAttributes` when `ResizableNodeView` is active.
+ * stay in sync with `updateAttributes` when `ResizableNodeView` is active, and
+ * non-`data:` signature images render as a neutral placeholder instead of a
+ * live `<img>` element.
  */
-export const ResizableImage = Image.extend({
+export const ResizableImage = Image.extend<ResizableImageOptions>({
+  addOptions() {
+    const parent = this.parent?.() ?? ({} as ImageOptions);
+    return {
+      ...parent,
+      blockNonDataImages: false,
+      placeholderForSrc: undefined,
+      registerPlaceholder: undefined,
+    };
+  },
   addNodeView() {
     const parent = this.parent?.();
     if (!parent) return null;
+    const { blockNonDataImages, placeholderForSrc, registerPlaceholder } = this.options;
     return (props) => {
+      const getPos = () => (typeof props.getPos === "function" ? props.getPos() : undefined);
+      const isBlocked = (node: ProseMirrorNode, pos: number | undefined) =>
+        !isDataImageUrl(node.attrs.src) && (blockNonDataImages || isInsideSignatureBlock(props.editor.state.doc, pos));
+
+      if (isBlocked(props.node, getPos())) {
+        let current = props.node;
+        const dom = document.createElement("span");
+        dom.className = "mindy-blocked-image";
+        dom.setAttribute("role", "img");
+        dom.contentEditable = "false";
+        const renderPlaceholder = (node: ProseMirrorNode) => {
+          const src = String(node.attrs.src ?? "");
+          const info = placeholderForSrc?.(src) ?? { label: "Image not saved in the signature" };
+          dom.setAttribute("aria-label", info.label);
+          dom.textContent = info.label;
+          if (info.failed) dom.setAttribute("data-state", "failed");
+          else dom.removeAttribute("data-state");
+        };
+        renderPlaceholder(current);
+        const unregister = registerPlaceholder?.(() => renderPlaceholder(current));
+        return {
+          dom,
+          update: (updatedNode) => {
+            if (updatedNode.type !== this.type) return false;
+            if (!isBlocked(updatedNode, getPos())) return false;
+            current = updatedNode;
+            renderPlaceholder(current);
+            return true;
+          },
+          ignoreMutation: () => true,
+          destroy: () => {
+            unregister?.();
+          },
+        };
+      }
+
       const view = parent(props);
       const syncAttrs = (attrs: Record<string, unknown>) => {
         const img = view.dom.querySelector("img");
@@ -285,6 +366,7 @@ export const ResizableImage = Image.extend({
       syncAttrs(props.node.attrs);
       const origUpdate = view.update?.bind(view);
       view.update = (node, decorations, innerDecorations) => {
+        if (isBlocked(node, getPos())) return false;
         const ok = origUpdate ? origUpdate(node, decorations, innerDecorations) : true;
         if (ok) syncAttrs(node.attrs);
         return ok;
@@ -363,6 +445,14 @@ export function removeMissingRawSignatures(editor: Editor, validIds: ReadonlySet
   return ranges.map((r) => r.id);
 }
 
+/** Re-renders every `rawSignatureBlock` node view in the editor (e.g. after saved signatures reload). */
+export function refreshRawSignatures(editor: Editor): boolean {
+  const storage = (editor.storage as unknown as Record<string, { refreshers?: Set<() => void> }>).rawSignatureBlock;
+  if (!storage?.refreshers?.size) return false;
+  for (const refresh of storage.refreshers) refresh();
+  return true;
+}
+
 const SIGNATURE_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const EMPTY_RAW_SIGNATURE_RE = /<div\s+data-mindy-signature="([A-Za-z0-9-]{1,64})"><\/div>/g;
 
@@ -374,24 +464,31 @@ const EMPTY_RAW_SIGNATURE_RE = /<div\s+data-mindy-signature="([A-Za-z0-9-]{1,64}
 export function injectRawSignatures(
   html: string,
   resolve: (id: string) => string | null,
-  isRaw: (html: string) => boolean,
+  _isRaw?: (html: string) => boolean,
 ): string {
   if (!html.includes("data-mindy-signature")) return html;
   return html.replace(EMPTY_RAW_SIGNATURE_RE, (full, id: string) => {
     if (!SIGNATURE_ID_RE.test(id)) return full;
     const resolved = resolve(id);
-    if (resolved === null || !isRaw(resolved)) return full;
+    if (resolved === null) return full;
     return `<div data-mindy-signature="${id}">${resolved}</div>`;
   });
 }
 
 /**
- * Wraps `editor.getHTML` so raw signature blocks are injected as strings after
- * ProseMirror serialization instead of being built in DOM nodes owned by `document`.
+ * Wraps `editor.getHTML` so serialization happens in an inert document and raw
+ * signature blocks are injected as strings after ProseMirror serialization.
  */
 export function wrapEditorGetHTML(editor: Editor, resolve: (id: string) => string | null): Editor {
-  const original = editor.getHTML.bind(editor);
-  editor.getHTML = () => injectRawSignatures(original(), resolve, needsHtmlMode);
+  editor.getHTML = () => {
+    const inertDoc = document.implementation.createHTMLDocument();
+    const fragment = DOMSerializer.fromSchema(editor.schema).serializeFragment(editor.state.doc.content, {
+      document: inertDoc,
+    });
+    const container = inertDoc.createElement("div");
+    container.appendChild(fragment);
+    return injectRawSignatures(container.innerHTML, resolve);
+  };
   return editor;
 }
 

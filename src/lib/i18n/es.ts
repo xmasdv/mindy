@@ -266,6 +266,9 @@ export const es = {
   "editor.imageSmall": "Pequeña",
   "editor.imageMedium": "Mediana",
   "editor.imageOriginal": "Original",
+  "editor.signatureImageNotSaved": "Imagen no guardada en la firma",
+  "editor.signatureImageSaving": "Guardando imagen…",
+  "editor.signatureImageSaveFailed": "No se pudo guardar la imagen",
 
   // Reader
   "reader.section": "Mensaje",

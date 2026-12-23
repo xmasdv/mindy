@@ -277,7 +277,7 @@ describe("injectRawSignatures", () => {
       .toBe('<div data-mindy-signature="s1"><table><tr><td>One</td></tr></table></div><p>Mid</p><div data-mindy-signature="s2"><table><tr><td>Two</td></tr></table></div>');
   });
 
-  it("leaves unknown ids empty and ordinary wrappers with children untouched", () => {
+  it("leaves unknown ids empty and ordinary wrappers with children untouched, while injecting plain markup for an empty wrapper", () => {
     const map = new Map([["ord1", "<p>Ordinary</p>"]]);
     const resolve = (id: string) => map.get(id) ?? null;
 
@@ -286,7 +286,7 @@ describe("injectRawSignatures", () => {
     expect(injectRawSignatures('<div data-mindy-signature="ord1"><p>Ordinary</p></div>', resolve, isRaw))
       .toBe('<div data-mindy-signature="ord1"><p>Ordinary</p></div>');
     expect(injectRawSignatures('<div data-mindy-signature="ord1"></div>', resolve, isRaw))
-      .toBe('<div data-mindy-signature="ord1"></div>');
+      .toBe('<div data-mindy-signature="ord1"><p>Ordinary</p></div>');
   });
 
   it("ignores ids with characters outside [A-Za-z0-9-]{1,64}", () => {

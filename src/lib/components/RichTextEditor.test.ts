@@ -209,4 +209,76 @@ describe("RichTextEditor image paste and resize", () => {
     });
     expect(document.activeElement).toBe(mediumBtn);
   });
+
+  it("keeps a remote image inside quotedOriginal mounted as an img when outside a signature block", async () => {
+    let ed!: Editor;
+    await setup({
+      content: '<p>Reply</p><div data-mindy-quote><p>Orig <img src="https://quoted.example/pic.png"></p></div>',
+      onready: (instance: Editor) => { ed = instance; },
+    });
+    const img = ed.view.dom.querySelector<HTMLImageElement>('[data-mindy-quote] img');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute("src")).toBe("https://quoted.example/pic.png");
+  });
+
+  it("never mounts a non-data img inside an ordinary signatureBlock, shows a placeholder, and preserves src in getHTML()", async () => {
+    const remoteUrl = "https://evil.example/beacon.png";
+    const origCreateElement = document.createElement.bind(document);
+    const origCreateFragment = document.createDocumentFragment.bind(document);
+    const createdImgs: HTMLImageElement[] = [];
+    const createdFragments: DocumentFragment[] = [];
+
+    const elSpy = vi.spyOn(document, "createElement").mockImplementation(((tagName: string, options?: ElementCreationOptions) => {
+      const el = origCreateElement(tagName, options);
+      if (tagName.toLowerCase() === "img") createdImgs.push(el as HTMLImageElement);
+      return el;
+    }) as typeof document.createElement);
+    const fragSpy = vi.spyOn(document, "createDocumentFragment").mockImplementation(() => {
+      const frag = origCreateFragment();
+      createdFragments.push(frag);
+      return frag;
+    });
+
+    let ed!: Editor;
+    try {
+      await setup({
+        content: `<p>Body</p><div data-mindy-signature="ord1"><p>Ana <img src="${remoteUrl}"></p></div>`,
+        onready: (instance: Editor) => { ed = instance; },
+      });
+
+      expect(ed.view.dom.querySelector(`img[src="${remoteUrl}"]`)).toBeNull();
+      expect(ed.view.dom.querySelectorAll("img").length).toBe(0);
+      const placeholder = screen.getByRole("img", { name: "Image not saved in the signature" });
+      expect(placeholder.textContent).toContain("Image not saved in the signature");
+      expect(ed.getHTML()).toContain(`src="${remoteUrl}"`);
+
+      // Transaction (setContent) must also never create a live <img> with the remote URL.
+      ed.commands.setContent(`<p>Updated</p><div data-mindy-signature="ord1"><p>Ana <img src="${remoteUrl}"></p></div>`);
+      await tick();
+      expect(ed.view.dom.querySelectorAll("img").length).toBe(0);
+      expect(ed.getHTML()).toContain(`src="${remoteUrl}"`);
+
+      for (const img of createdImgs) {
+        expect(img.getAttribute("src")).not.toBe(remoteUrl);
+      }
+      for (const frag of createdFragments) {
+        expect(frag.querySelector(`img[src="${remoteUrl}"]`)).toBeNull();
+      }
+    } finally {
+      elSpy.mockRestore();
+      fragSpy.mockRestore();
+    }
+  });
+
+  it("still renders a data: image inside a signatureBlock as an img and keeps size presets working", async () => {
+    let ed!: Editor;
+    await setup({
+      content: `<div data-mindy-signature="ord1"><p>Ana <img src="${IMAGE}" width="200" height="100"></p></div>`,
+      onready: (instance: Editor) => { ed = instance; },
+    });
+    const img = ed.view.dom.querySelector<HTMLImageElement>('[data-mindy-signature="ord1"] img');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute("src")).toBe(IMAGE);
+    expect(ed.view.dom.querySelector('[data-resize-wrapper]')).not.toBeNull();
+  });
 });
