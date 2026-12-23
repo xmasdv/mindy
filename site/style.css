@@ -129,6 +129,9 @@ picture { display: block; }
 .inverse { background: var(--canvas-inverse); color: var(--warm-canvas); }
 .inverse h2 { color: var(--warm-canvas); }
 .inverse .lede { color: #c9d3e2; }
+.inverse .points { margin: var(--space-5) 0 var(--space-6); }
+.inverse .points li { border-left-color: var(--brand-teal-500); color: #c9d3e2; max-width: 62ch; }
+.inverse .points strong { color: var(--warm-canvas); }
 .inverse a { color: var(--brand-teal-500); font-weight: 600; }
 .inverse :focus-visible { outline-color: #7fb0ff; }
 

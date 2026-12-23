@@ -322,7 +322,7 @@
     width: 32px;
     padding: 0;
     justify-content: center;
-    color: var(--text-secondary);
+    color: var(--text-primary);
   }
   .cmd.on {
     background: var(--nav-selected, var(--selection-rest));

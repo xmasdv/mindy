@@ -309,9 +309,11 @@
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--nav-text-secondary);
+    color: var(--nav-text);
   }
   .options:hover { background: var(--nav-hover); color: var(--nav-text); }
+  .row.selected .options { color: var(--nav-selected-text); }
+  .row.selected .options:hover { background: var(--nav-selected-badge); color: var(--nav-selected-text); }
   .name {
     flex: 1;
     min-width: 0;
