@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="meta.title">Mindy: todas tus cuentas de correo en una sola ventana</title>
+<link rel="icon" type="image/png" href="/mindy-icon.png">
+<meta name="description" content="Mindy es una app de correo gratuita y de código abierto para tu computadora. Gmail, Outlook, iCloud, Yahoo y tu correo de trabajo en una sola ventana, sin anuncios." data-i18n-content="meta.desc">
+<link rel="canonical" href="https://mindy.email/es/">
+<link rel="alternate" hreflang="en" href="https://mindy.email/">
+<link rel="alternate" hreflang="es" href="https://mindy.email/es/">
+<link rel="alternate" hreflang="x-default" href="https://mindy.email/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mindy">
+<meta property="og:locale" content="es_419">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="Mindy: todas tus cuentas de correo en una sola ventana" data-i18n-content="meta.title">
+<meta property="og:description" content="Mindy es una app de correo gratuita y de código abierto para tu computadora. Gmail, Outlook, iCloud, Yahoo y tu correo de trabajo en una sola ventana, sin anuncios." data-i18n-content="meta.desc">
+<meta property="og:url" content="https://mindy.email/es/">
+<meta property="og:image" content="https://mindy.email/video/mindy-tour-poster-es.png">
+<meta property="og:image:width" content="1920">
+<meta property="og:image:height" content="1080">
+<meta property="og:image:alt" content="Cliente de correo de escritorio Mindy — todas tus cuentas de correo en una sola ventana">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Mindy: todas tus cuentas de correo en una sola ventana" data-i18n-content="meta.title">
+<meta name="twitter:description" content="Mindy es una app de correo gratuita y de código abierto para tu computadora. Gmail, Outlook, iCloud, Yahoo y tu correo de trabajo en una sola ventana, sin anuncios." data-i18n-content="meta.desc">
+<meta name="twitter:image" content="https://mindy.email/video/mindy-tour-poster-es.png">
+<link rel="stylesheet" href="/style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "Mindy",
+      "description": "Mindy es una app de correo gratuita y de código abierto para tu computadora. Gmail, Outlook, iCloud, Yahoo y tu correo de trabajo en una sola ventana, sin anuncios.",
+      "applicationCategory": "CommunicationApplication",
+      "applicationSubCategory": "Cliente de correo",
+      "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
+      "softwareVersion": "1.6.0",
+      "url": "https://mindy.email/es/",
+      "downloadUrl": "https://mindy.email/es/download",
+      "screenshot": "https://mindy.email/shots/inbox-es-light.png",
+      "image": "https://mindy.email/video/mindy-tour-poster-es.png",
+      "license": "https://github.com/xmasdv/mindy",
+      "sameAs": [
+        "https://github.com/xmasdv/mindy"
+      ],
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "isAccessibleForFree": true,
+      "inLanguage": [
+        "en",
+        "es"
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "¿Es gratis? ¿Por qué?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Sí, y lo va a seguir siendo. Mindy es un proyecto de código abierto, hecho para aportar a la comunidad open source. Sin anuncios, y no vive de tus datos."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "¿Funciona con mi correo?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Sí: Gmail, Outlook y Hotmail, Microsoft 365 para el trabajo, iCloud, Yahoo y cualquier correo de tu propio dominio o hosting."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "¿Pierdo algo si lo desinstalo?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Tu correo sigue en tu cuenta. Mindy solo lo muestra."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "¿Funciona sin internet?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Necesita conexión para leer el correo. Las listas aparecen al instante y luego se actualizan."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "¿Hay app para celular?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Todavía no. Mindy funciona en Windows, Mac y Linux."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "¿Tiene calendario?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Todavía no, llega muy pronto."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "¿Es realmente seguro?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "El código es público en GitHub, así que cualquiera puede revisarlo. Las contraseñas se guardan en el almacén seguro de tu computadora, y tu correo va directo entre tu computadora y tu proveedor, nunca pasa por Mindy."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body data-version="1.6.0">
+<a class="skip" href="#main" data-i18n="skip">Ir al contenido</a>
+
+<header class="app-bar">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Mindy">
+      <img src="/mindy-icon.png" width="28" height="28" alt="">
+      <span>Mindy</span>
+    </a>
+    <nav class="app-nav" aria-label="Secciones de la página" data-i18n-aria-label="nav.label">
+      <a href="#works" data-i18n="nav.works">Tu correo</a>
+      <a href="/es/features" data-i18n="nav.features">Por dentro</a>
+      <a href="#privacy" data-i18n="nav.privacy">Privacidad</a>
+      <a href="#faq" data-i18n="nav.faq">Preguntas</a>
+    </nav>
+    <div class="lang" role="group" aria-label="Idioma" data-i18n-aria-label="lang.label">
+      <button type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
+      <button type="button" data-lang="es" aria-pressed="true" lang="es">ES</button>
+    </div>
+    <a class="btn primary hdr-dl desk" href="/es/download" data-i18n="nav.download">Descargar</a>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- 1. Hero -->
+  <section class="hero" id="top" aria-labelledby="hero-title">
+    <div class="wrap hero-grid">
+      <div>
+        <h1 id="hero-title" data-i18n="hero.h1">Todos tus correos en un solo lugar. Mindy.</h1>
+        <p class="lede" data-i18n="hero.lede">Mindy reúne Gmail, Outlook, iCloud, Yahoo y el correo de tu negocio en tu computadora. Gratis y sin anuncios.</p>
+
+        <div class="download desk" id="download">
+          <a class="btn primary lg dl-primary" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe">
+            <span data-i18n="dl.win" data-os-label="win">Descargar gratis para Windows</span>
+            <span data-i18n="dl.mac" data-os-label="mac" hidden>Descargar gratis para Mac</span>
+            <span data-i18n="dl.linux" data-os-label="linux" hidden>Descargar gratis para Linux</span>
+          </a>
+          <p class="oss-line" data-i18n="oss.line">Gratis y de código abierto · <a href="https://github.com/xmasdv/mindy">Ver el código en GitHub</a></p>
+          <p class="reassure" data-i18n="reassure">Tus correos siguen en tu cuenta de siempre. Si lo desinstalas, no pierdes nada.</p>
+          <p class="dl-meta"><span data-i18n="dl.version">Versión</span> <span data-version-text>1.6.0</span></p>
+          <div class="dl-others">
+            <span class="dl-others-label" data-i18n="dl.others">Otros sistemas:</span>
+            <ul>
+              <li data-other="win"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe" data-asset="win">Windows</a></li>
+              <li data-other="mac"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_universal.dmg" data-asset="mac">Mac</a></li>
+              <li data-other="appimage"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.AppImage" data-asset="appimage">Linux (AppImage)</a></li>
+              <li data-other="deb"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.deb" data-asset="deb">Linux (.deb, Ubuntu)</a></li>
+              <li class="all-dl"><a href="/es/download" data-i18n="dl.all">Todas las descargas</a></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="phone">
+          <p class="phone-note" data-i18n="phone.note">Mindy es para tu computadora (Windows, Mac y Linux). Todavía no hay app para celular.</p>
+          <button type="button" class="btn primary lg" id="share" data-i18n="share.btn">Compartir el link</button>
+          <p class="share-status" role="status">
+            <span data-i18n="share.ok" id="share-ok" hidden>Link copiado</span>
+            <span data-i18n="share.fail" id="share-fail" hidden>Copia esta dirección:</span>
+            <span id="share-url" hidden>https://mindy.email/es/</span>
+          </p>
+        </div>
+      </div>
+
+      <figure class="frame">
+        <div class="frame-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Mindy</span></div>
+        <picture data-shot="inbox">
+          <source media="(prefers-color-scheme: dark)" srcset="/shots/inbox-es-dark.png">
+          <img src="/shots/inbox-es-light.png" width="1280" height="800" fetchpriority="high" alt="La ventana principal de Mindy: la barra lateral muestra Todas las bandejas y dos cuentas, la lista de mensajes muestra correos de ambas, y el lector de la derecha muestra un mensaje abierto con sus imágenes bloqueadas." data-i18n-alt="alt.hero">
+        </picture>
+        <figcaption data-i18n="cap.hero">Datos de ejemplo.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 2. Works with your email -->
+  <section class="works" id="works" aria-labelledby="works-title">
+    <div class="wrap">
+      <h2 id="works-title" data-i18n="works.h2">Mindy funciona con el correo que ya usas</h2>
+      <p class="lede" data-i18n="works.lede">Cuentas personales y de trabajo, lado a lado.</p>
+      <ul class="providers">
+        <li>Gmail</li>
+        <li>Outlook and Hotmail</li>
+        <li data-i18n="prov.work">Microsoft 365 para el trabajo</li>
+        <li>iCloud</li>
+        <li>Yahoo</li>
+        <li data-i18n="prov.domain">El correo de tu propio dominio o hosting</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 3. Everything in one place -->
+  <section class="feature" id="everything" aria-labelledby="every-title">
+    <div class="wrap split">
+      <div class="copy">
+        <h2 id="every-title" data-i18n="every.h2">Todo en un solo lugar</h2>
+        <p class="lede" data-i18n="every.lede">Todas tus bandejas juntas. Busca en todas tus cuentas a la vez y recibe un aviso cuando llegue correo nuevo.</p>
+        <p class="more-link"><a href="/es/features" data-i18n="every.more">Conoce Mindy por dentro →</a></p>
+      </div>
+      <figure class="frame">
+        <picture data-shot="search">
+          <source media="(prefers-color-scheme: dark)" srcset="/shots/search-es-dark.png">
+          <img src="/shots/search-es-light.png" width="1280" height="800" loading="lazy" alt="Mindy buscando en todas las cuentas a la vez: 14 resultados para «planning» de todas las cuentas en una sola lista." data-i18n-alt="alt.search">
+        </picture>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 4. Private -->
+  <section class="inverse" id="privacy" aria-labelledby="priv-title">
+    <div class="wrap narrow">
+      <h2 id="priv-title" data-i18n="priv.h2">Nadie lee tu correo. Ni siquiera nosotros.</h2>
+      <p class="lede" data-i18n="priv.lede">Sin anuncios ni rastreo. Mindy bloquea las imágenes hasta que tú las permitas, siempre bloquea los rastreadores detectados, y tu correo viaja directo entre tu computadora y tu proveedor de correo.</p>
+      <p><a href="/es/privacy" data-i18n="priv.link">Lee la política de privacidad</a></p>
+    </div>
+  </section>
+
+  <!-- 5. Saves you from mistakes -->
+  <section class="feature" id="mistakes" aria-labelledby="mist-title">
+    <div class="wrap split flip">
+      <div class="copy">
+        <h2 id="mist-title" data-i18n="mist.h2">Mindy te protege de los errores</h2>
+        <ul class="points">
+          <li data-i18n="mist.1"><strong>Deshacer envío.</strong> Cancela un correo durante 5 segundos después de pulsar Enviar.</li>
+          <li data-i18n="mist.2"><strong>Deshacer un movimiento o una eliminación.</strong> Pulsa <kbd>Ctrl+Z</kbd> para recuperarlo.</li>
+          <li data-i18n="mist.3"><strong>Avisos.</strong> Mindy te avisa de remitentes falsos y enlaces sospechosos.</li>
+        </ul>
+      </div>
+      <figure class="frame">
+        <picture data-shot="reply">
+          <source media="(prefers-color-scheme: dark)" srcset="/shots/reply-es-dark.png">
+          <img src="/shots/reply-es-light.png" width="1280" height="800" loading="lazy" alt="La caja de respuesta de Mindy abierta debajo del mensaje que lees, encima del mensaje original." data-i18n-alt="alt.reply">
+        </picture>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 6. Questions -->
+  <section class="faq" id="faq" aria-labelledby="faq-title">
+    <div class="wrap narrow">
+      <h2 id="faq-title" data-i18n="faq.h2">Preguntas</h2>
+      <details>
+        <summary data-i18n="q.free">¿Es gratis? ¿Por qué?</summary>
+        <p data-i18n="a.free">Sí, y lo va a seguir siendo. Mindy es un proyecto de código abierto, hecho para aportar a la comunidad open source. Sin anuncios, y no vive de tus datos.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.email">¿Funciona con mi correo?</summary>
+        <p data-i18n="a.email">Sí: Gmail, Outlook y Hotmail, Microsoft 365 para el trabajo, iCloud, Yahoo y cualquier correo de tu propio dominio o hosting.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.uninstall">¿Pierdo algo si lo desinstalo?</summary>
+        <p data-i18n="a.uninstall">No. Tu correo sigue en tu cuenta. Mindy solo lo muestra.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.offline">¿Funciona sin internet?</summary>
+        <p data-i18n="a.offline">Necesita conexión para leer el correo. Las listas aparecen al instante y luego se actualizan.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.phone">¿Hay app para celular?</summary>
+        <p data-i18n="a.phone">Todavía no. Mindy funciona en Windows, Mac y Linux.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.calendar">¿Tiene calendario?</summary>
+        <p data-i18n="a.calendar">Todavía no, llega muy pronto.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.safe">¿Es realmente seguro?</summary>
+        <p data-i18n="a.safe">El <a href="https://github.com/xmasdv/mindy">código es público en GitHub</a>, así que cualquiera puede revisarlo. Las contraseñas se guardan en el almacén seguro de tu computadora, y tu correo va directo entre tu computadora y tu proveedor, nunca pasa por Mindy.</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- 7. Final download -->
+  <section class="final" id="get" aria-labelledby="cta-title">
+    <div class="wrap">
+      <img class="cta-mark" src="/mindy-icon.png" width="48" height="48" alt="">
+      <h2 id="cta-title" data-i18n="cta.h2">Listo cuando tú lo estés. Prueba Mindy.</h2>
+      <p class="lede" data-i18n="cta.lede">Descarga gratis. Funciona en Windows, Mac y Linux.</p>
+      <div class="btn-row desk">
+        <a class="btn primary lg dl-primary" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe">
+          <span data-i18n="dl.win" data-os-label="win">Descargar gratis para Windows</span>
+          <span data-i18n="dl.mac" data-os-label="mac" hidden>Descargar gratis para Mac</span>
+          <span data-i18n="dl.linux" data-os-label="linux" hidden>Descargar gratis para Linux</span>
+        </a>
+      </div>
+      <p class="dl-meta desk"><span data-i18n="dl.version">Versión</span> <span data-version-text>1.6.0</span></p>
+      <p class="cta-alt"><a href="/es/download" data-i18n="cta.all">Todas las descargas</a></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="foot-brand" data-i18n="foot.text">Mindy · gratis y de código abierto</p>
+    <nav aria-label="Pie de página" data-i18n-aria-label="foot.label">
+      <a href="mailto:soporte@mindy.email" data-i18n="foot.help">Ayuda: soporte@mindy.email</a>
+      <a href="/es/privacy" data-i18n="foot.privacy">Política de privacidad</a>
+      <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Código fuente</a>
+    </nav>
+  </div>
+</footer>
+<script src="/download.js"></script>
+</body>
+</html>

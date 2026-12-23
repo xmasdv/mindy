@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://mindy.email/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mindy.email/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://mindy.email/es/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mindy.email/"/>
+  </url>
+  <url>
+    <loc>https://mindy.email/features</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mindy.email/features"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://mindy.email/es/features"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mindy.email/features"/>
+  </url>
+  <url>
+    <loc>https://mindy.email/download</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mindy.email/download"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://mindy.email/es/download"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mindy.email/download"/>
+  </url>
+  <url>
+    <loc>https://mindy.email/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mindy.email/privacy"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://mindy.email/es/privacy"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mindy.email/privacy"/>
+  </url>
+  <url>
+    <loc>https://mindy.email/es/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mindy.email/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://mindy.email/es/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mindy.email/"/>
+  </url>
+  <url>
+    <loc>https://mindy.email/es/features</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mindy.email/features"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://mindy.email/es/features"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mindy.email/features"/>
+  </url>
+  <url>
+    <loc>https://mindy.email/es/download</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mindy.email/download"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://mindy.email/es/download"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mindy.email/download"/>
+  </url>
+  <url>
+    <loc>https://mindy.email/es/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://mindy.email/privacy"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://mindy.email/es/privacy"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://mindy.email/privacy"/>
+  </url>
+</urlset>

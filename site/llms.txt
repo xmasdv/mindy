@@ -1,0 +1,52 @@
+# Mindy
+
+> Free, open-source desktop email client for Windows, macOS, and Linux. Brings Gmail, Outlook, Microsoft 365, iCloud, Yahoo, and custom-domain IMAP/SMTP accounts together in one window, with no ads and no Mindy server in between.
+
+## Platforms & Requirements
+
+- **Windows:** Windows 10 or Windows 11, 64-bit (`Mindy_<version>_x64-setup.exe`). Installer adds Microsoft WebView2 if missing.
+- **macOS:** Universal binary for Apple Silicon and Intel (`Mindy_<version>_universal.dmg`).
+- **Linux:** 64-bit x86_64 (`Mindy_<version>_amd64.AppImage` and `.deb` for Ubuntu/Debian). Requires WebKitGTK 4.1 and a keyring service (GNOME Keyring or KWallet); AppImage also requires FUSE 2 (`libfuse2`).
+- **Current version:** 1.6.0
+- **License & Source:** MIT License, public repository at https://github.com/xmasdv/mindy
+
+## Supported Email Providers
+
+- **Gmail** (Google OAuth sign-in)
+- **Outlook and Hotmail** (Microsoft OAuth sign-in)
+- **Microsoft 365 for work and school** (alongside personal Outlook.com/Hotmail accounts)
+- **iCloud**
+- **Yahoo**
+- **Any custom domain or hosting email** over IMAP and SMTP
+
+## Key Features
+
+- **Unified inbox & organization:** All inboxes view with colored account badges, built-in Favorites (All inboxes, Unread, Flagged), collapsible sidebar, multi-select batch actions, right-click context menu, hover quick delete, and `Ctrl+Z` / `⌘Z` undo for moves, archives, junk, and deletes.
+- **Rules & cross-account moves:** Automatic rules by sender, recipient, or subject (move, flag, mark as read) that run while Mindy is open; move messages across folders and between different email accounts.
+- **Reading & composing:** Grouped conversation threads, separate message windows, adaptive toolbar with `···` overflow, print / save as PDF (`Ctrl+P` / `⌘P`), export `.eml`, `mailto:` and `.eml` file handling, inline reply, per-account custom formatted signatures with separate defaults for new messages and replies, sender identities/aliases, and 5-second Undo send.
+- **Search & local contacts:** Global search across all accounts in one list; encrypted local address book (`AES-256-GCM`) with groups, favorites, notes, EXIF-stripped photos, and `.vcf` import/export.
+- **Privacy & security:** Direct connection between your computer and your email provider (no Mindy server, no telemetry, no ads). Remote images stay blocked until allowed or sender is trusted; detected trackers are always blocked even when images are shown; verified sender indicators and lookalike display-name warnings; suspicious link confirmation dialog. Message bodies and attachments stay in memory only unless you save or export; passwords and OAuth tokens are stored in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service); optional encrypted local header index. Official builds check GitHub for updates and install only after you confirm.
+- **Customization:** Five themes (Light, Dark, Aire, Brisa, and Cristal — translucent on Windows 11), Outlook or Gmail keyboard shortcuts, English and Spanish UI, desktop notifications (with quick actions on Windows). Unread taskbar/dock badge is supported on Windows and macOS (not on Linux).
+
+## What Mindy Does Not Have Yet
+
+- **No calendar yet** (planned for a future release).
+- **No phone/mobile app or web app** (desktop only: Windows, macOS, Linux).
+- **No offline reading mode** (requires an internet connection to read mail; cached header lists appear right away when enabled, then refresh).
+- **No server-side rules when closed** (automatic rules execute only while Mindy is running).
+- **No external contact sync** (contacts are stored locally in encrypted storage with `.vcf` import/export, not synced with Google Contacts or CardDAV).
+- **No AI features or telemetry.**
+
+## Canonical Pages
+
+### English
+- Home: https://mindy.email/
+- Features & Video Tour: https://mindy.email/features
+- Download: https://mindy.email/download
+- Privacy Policy: https://mindy.email/privacy
+
+### Español
+- Inicio: https://mindy.email/es/
+- Funciones y Video: https://mindy.email/es/features
+- Descargar: https://mindy.email/es/download
+- Política de Privacidad: https://mindy.email/es/privacy

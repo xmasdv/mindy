@@ -105,6 +105,7 @@
     'os.btn': `Ver el código en GitHub`,
     'os.versions': `Todas las versiones`,
     'pp.title': `Mindy — Política de privacidad`,
+    'pp.desc': `Política de privacidad de Mindy: sin telemetría, sin anuncios ni recopilación de datos. Tu correo viaja directo entre tu computadora y tu proveedor.`,
     'pp.nav.home': `Inicio`,
     'pp.nav.download': `Descargar`,
     'pp.h1': `Política de privacidad`,
@@ -255,8 +256,10 @@
 
   var root = document.documentElement;
   var body = document.body;
+  var isHttp = /^https?:$/i.test(location.protocol);
+  var onEsRoute = /^\/es(\/|$)/.test(location.pathname);
 
-  // Capture the English source once, so switching back restores it exactly.
+  // Capture the English source once (on EN routes), so switching back restores it exactly.
   var textEls = [].map.call(document.querySelectorAll('[data-i18n]'), function (el) {
     return { el: el, key: el.getAttribute('data-i18n'), en: el.innerHTML };
   });
@@ -296,17 +299,31 @@
       .replace(/\{print\}/g, '<kbd>' + (mac ? '⌘P' : 'Ctrl+P') + '</kbd>');
   }
 
+  function applyMacShortcuts() {
+    if (detectOs() !== 'mac') return;
+    textEls.forEach(function (t) {
+      var html = t.el.innerHTML;
+      if (html.indexOf('<kbd>Ctrl+Z</kbd>') !== -1 || html.indexOf('<kbd>Ctrl+P</kbd>') !== -1) {
+        t.el.innerHTML = html
+          .replace(/<kbd>Ctrl\+Z<\/kbd>/g, '<kbd>⌘Z</kbd>')
+          .replace(/<kbd>Ctrl\+P<\/kbd>/g, '<kbd>⌘P</kbd>');
+      }
+    });
+  }
+
   // Screenshots: the language decides which set of images to load (light/dark still come from the media query).
   function showShots(lang) {
+    var assetPrefix = isHttp ? '/' : '';
     [].forEach.call(document.querySelectorAll('[data-shot]'), function (pic) {
-      var base = 'shots/' + pic.getAttribute('data-shot') + '-' + lang + '-';
+      var base = assetPrefix + 'shots/' + pic.getAttribute('data-shot') + '-' + lang + '-';
       var img = pic.querySelector('img');
       var src = pic.querySelector('source');
       if (img) img.setAttribute('src', base + 'light.png');
       if (src) src.setAttribute('srcset', base + 'dark.png');
     });
     [].forEach.call(document.querySelectorAll('video[data-poster]'), function (vid) {
-      vid.setAttribute('poster', vid.getAttribute('data-poster') + '-' + lang + '.png');
+      var posterBase = vid.getAttribute('data-poster').replace(/^\/+/, '');
+      vid.setAttribute('poster', assetPrefix + posterBase + '-' + lang + '.png');
     });
   }
 
@@ -457,14 +474,36 @@
     });
   }
 
+  function routeForLang(lang) {
+    var path = location.pathname || '/';
+    var base = path.replace(/^\/es(?=\/|$)/, '') || '/';
+    var clean = base === '/index.html' ? '/' : base.replace(/\.html$/, '');
+    var target = lang === 'es' ? (clean === '/' ? '/es/' : '/es' + clean) : clean;
+    return target + location.search + location.hash;
+  }
+
   /* Init */
-  translate(initialLang());
+  if (onEsRoute) {
+    root.setAttribute('lang', 'es');
+    setVersion();
+    markButtons('es');
+    showShots('es');
+    applyMacShortcuts();
+  } else {
+    translate(initialLang());
+  }
 
   [].forEach.call(document.querySelectorAll('.lang [data-lang]'), function (b) {
     b.addEventListener('click', function () {
       var lang = b.getAttribute('data-lang');
       saveLang(lang);
-      translate(lang);
+      if (isHttp && ((lang === 'es' && !onEsRoute) || (lang === 'en' && onEsRoute))) {
+        location.assign(routeForLang(lang));
+        return;
+      }
+      if (!onEsRoute) {
+        translate(lang);
+      }
     });
   });
 
