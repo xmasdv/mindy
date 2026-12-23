@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Modern flexbox and `object-fit` CSS in emails and signatures:** the HTML sanitizer now preserves safe, resource-free layout properties (`display: flex` / `inline-flex`, `gap`, `row-gap`, `column-gap`, `align-items`, `justify-content`, `flex-direction`, `flex-wrap`, and `object-fit`) in inline styles and stylesheets while continuing to reject `url()`, CSS functions, and invalid values.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added

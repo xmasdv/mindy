@@ -4,6 +4,8 @@
 #[derive(Clone, Copy)]
 enum Kind {
     Lengths,
+    /// 1..=max non-negative lengths (no `auto` or `none`), e.g. `gap`, `row-gap`, `column-gap`.
+    Gap(usize),
     Color,
     Border,
     Keyword(&'static [&'static str]),
@@ -29,6 +31,8 @@ const DISPLAY: &[&str] = &[
     "block",
     "inline",
     "inline-block",
+    "flex",
+    "inline-flex",
     "none",
     "table",
     "table-row",
@@ -162,6 +166,10 @@ impl Declaration<'_> {
                         .iter()
                         .all(|p| length(p) || *p == "auto" || *p == "none")
             }
+            Kind::Gap(max) => {
+                let parts = tokens(v);
+                !parts.is_empty() && parts.len() <= max && parts.iter().all(|p| length(p))
+            }
             Kind::Color => color(v),
             Kind::Border => {
                 let parts = tokens(v);
@@ -276,6 +284,30 @@ pub fn sanitize_inline(input: &str) -> Option<String> {
             | "border-left-style" => Kind::Keyword(BORDER_STYLES),
             "border-collapse" => Kind::Keyword(&["collapse", "separate"]),
             "display" => Kind::Keyword(DISPLAY),
+            "gap" => Kind::Gap(2),
+            "row-gap" | "column-gap" => Kind::Gap(1),
+            "align-items" => Kind::Keyword(&[
+                "stretch",
+                "flex-start",
+                "flex-end",
+                "start",
+                "end",
+                "center",
+                "baseline",
+            ]),
+            "justify-content" => Kind::Keyword(&[
+                "flex-start",
+                "flex-end",
+                "start",
+                "end",
+                "center",
+                "space-between",
+                "space-around",
+                "space-evenly",
+            ]),
+            "flex-direction" => Kind::Keyword(&["row", "row-reverse", "column", "column-reverse"]),
+            "flex-wrap" => Kind::Keyword(&["nowrap", "wrap", "wrap-reverse"]),
+            "object-fit" => Kind::Keyword(&["fill", "contain", "cover", "none", "scale-down"]),
             // Mail hides its preview text with these (often without `display: none`);
             // dropping them leaves that text visible, squeezed into a zero-width box.
             "overflow" | "overflow-x" | "overflow-y" => {
@@ -495,4 +527,154 @@ pub fn sanitize_stylesheet(css: &str) -> String {
     .filter_map(Result::ok)
     .collect::<Vec<_>>()
     .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sanitize_inline, sanitize_stylesheet};
+
+    #[test]
+    fn allows_flex_display_and_layout_properties() {
+        assert_eq!(
+            sanitize_inline("display: flex").as_deref(),
+            Some("display: flex")
+        );
+        assert_eq!(
+            sanitize_inline("display: inline-flex; flex-direction: column; flex-wrap: wrap")
+                .as_deref(),
+            Some("display: inline-flex; flex-direction: column; flex-wrap: wrap")
+        );
+        assert_eq!(
+            sanitize_inline("gap: 8px; row-gap: 4px; column-gap: 12px").as_deref(),
+            Some("gap: 8px; row-gap: 4px; column-gap: 12px")
+        );
+        assert_eq!(
+            sanitize_inline("gap: 8px 12px").as_deref(),
+            Some("gap: 8px 12px")
+        );
+        assert_eq!(sanitize_inline("gap: 0").as_deref(), Some("gap: 0"));
+        assert_eq!(
+            sanitize_inline(
+                "align-items: center; justify-content: space-between; object-fit: cover"
+            )
+            .as_deref(),
+            Some("align-items: center; justify-content: space-between; object-fit: cover")
+        );
+    }
+
+    #[test]
+    fn allows_all_documented_layout_keywords() {
+        for kw in [
+            "stretch",
+            "flex-start",
+            "flex-end",
+            "start",
+            "end",
+            "center",
+            "baseline",
+        ] {
+            let input = format!("align-items: {kw}");
+            assert_eq!(sanitize_inline(&input).as_deref(), Some(input.as_str()));
+        }
+        for kw in [
+            "flex-start",
+            "flex-end",
+            "start",
+            "end",
+            "center",
+            "space-between",
+            "space-around",
+            "space-evenly",
+        ] {
+            let input = format!("justify-content: {kw}");
+            assert_eq!(sanitize_inline(&input).as_deref(), Some(input.as_str()));
+        }
+        for kw in ["row", "row-reverse", "column", "column-reverse"] {
+            let input = format!("flex-direction: {kw}");
+            assert_eq!(sanitize_inline(&input).as_deref(), Some(input.as_str()));
+        }
+        for kw in ["nowrap", "wrap", "wrap-reverse"] {
+            let input = format!("flex-wrap: {kw}");
+            assert_eq!(sanitize_inline(&input).as_deref(), Some(input.as_str()));
+        }
+        for kw in ["fill", "contain", "cover", "none", "scale-down"] {
+            let input = format!("object-fit: {kw}");
+            assert_eq!(sanitize_inline(&input).as_deref(), Some(input.as_str()));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_and_hostile_layout_values() {
+        for bad in [
+            "gap: url(https://evil.example/a.png)",
+            "gap: calc(8px + 4px)",
+            "gap: -8px",
+            "gap: auto",
+            "gap: none",
+            "gap: 8px 12px 16px",
+            "row-gap: 8px 12px",
+            "row-gap: -4px",
+            "column-gap: 8px 12px",
+            "column-gap: auto",
+            "align-items: evil",
+            "align-items: url(https://evil.example)",
+            "justify-content: expression(1)",
+            "flex-direction: diagonal",
+            "flex-wrap: always",
+            "object-fit: expression(1)",
+            "object-fit: url(https://evil.example)",
+            "position: absolute",
+            "z-index: 999",
+        ] {
+            assert_eq!(sanitize_inline(bad), None, "should reject {bad}");
+        }
+    }
+
+    #[test]
+    fn stylesheet_allows_flex_layout_and_strips_unsafe_rules() {
+        let css = ".row { display: flex; gap: 8px; align-items: center; background: url(https://evil.example/bg.png); }";
+        assert_eq!(
+            sanitize_stylesheet(css),
+            ".row { display: flex; gap: 8px; align-items: center }"
+        );
+    }
+
+    #[test]
+    fn gap_and_layout_properties_handle_boundaries_whitespace_comments_and_escapes() {
+        assert_eq!(
+            sanitize_inline("  GAP : 0.5rem\t10000px !IMPORTANT ; OBJECT-FIT: SCALE-DOWN ")
+                .as_deref(),
+            Some("gap: 0.5rem\t10000px !important; object-fit: scale-down")
+        );
+        assert_eq!(
+            sanitize_inline("row-gap: 0; column-gap: .5em").as_deref(),
+            Some("row-gap: 0; column-gap: .5em")
+        );
+
+        for bad in [
+            "gap: ",
+            "gap: normal",
+            "row-gap: normal",
+            "column-gap: normal",
+            "gap: 10001px",
+            "gap: 10000.5px",
+            "gap: -0",
+            "gap: -0px",
+            "gap: +8px",
+            "gap: 1..2px",
+            "gap: .px",
+            "gap: 8px\u{a0}12px",
+            "gap: /* c */ 8px",
+            "gap: 8\\70x",
+            "display: fl\\65x",
+            "display: flex /* c */",
+            "object-fit: image-set('https://evil.example/a.png' 1x)",
+            "object-fit: co\\76er",
+        ] {
+            assert_eq!(sanitize_inline(bad), None, "should reject {bad:?}");
+        }
+
+        let sheet = ".a { gap: /* c */ 8px; display: fl\\65x; object-fit: cover }";
+        assert_eq!(sanitize_stylesheet(sheet), ".a { object-fit: cover }");
+    }
 }
