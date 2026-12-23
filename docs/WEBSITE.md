@@ -1,8 +1,15 @@
 # Website deployment (Cloudflare Workers)
 
-`site/` is published as an assets-only Cloudflare Worker named `mindy-site`, configured by
-`wrangler.jsonc` at the repository root, at `mindy.email` and `www.mindy.email`. The Worker has no script; Cloudflare serves
-the files in `site/` directly. Headers come from `site/_headers`.
+`site/` is published as a Cloudflare Worker named `mindy-site`, configured by
+`wrangler.jsonc` at the repository root, at `mindy.email` and `www.mindy.email`. Headers come from `site/_headers`.
+
+Every path except `/video/*` is served directly as a free static-asset request without invoking a script.
+Requests to `/video/*` are routed first (`run_worker_first: ["/video/*"]`) to the minimal Worker script
+in `worker/index.js`, which fetches the file from `env.ASSETS` and serves `206 Partial Content` byte ranges.
+Cloudflare Workers static assets ignore the `Range` header and always return `200 OK`
+([Cloudflare Range requests limitation](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/#range-requests)),
+which breaks video playback and seeking in Safari and iOS browsers. Because `run_worker_first` only matches
+`/video/*`, only `/video/*` requests count as Worker invocations; all other paths remain free static-asset requests.
 
 Pages and media in `site/`:
 - `/` (`site/index.html`) and `/es/` (`site/es/index.html`) — main landing page (EN/ES)
@@ -34,6 +41,13 @@ npx --yes wrangler@latest dev --config wrangler.jsonc --ip 127.0.0.1 --port 8788
 
 `dry-run` needs no credentials. `dev` serves on http://127.0.0.1:8788.
 
+To verify `/video/*` byte-range support locally:
+
+```bash
+curl -s -D - -H "Range: bytes=0-1" -o /dev/null http://127.0.0.1:8788/video/mindy-tour.mp4
+# Expect: HTTP/1.1 206 Partial Content, Content-Range: bytes 0-1/..., Accept-Ranges: bytes
+```
+
 ## Workers Builds setup (one-time, Cloudflare dashboard)
 
 Workers & Pages → Create → Import a repository, or open the `mindy-site` Worker → Settings → Builds:
@@ -46,7 +60,7 @@ Workers & Pages → Create → Import a repository, or open the `mindy-site` Wor
 5. **Deploy command:** `npx wrangler deploy` (the default).
 6. **Preview builds (non-production branches):** enable them. The default Preview command
    (`npx wrangler preview`) creates a preview URL for each PR branch without promoting it to production.
-7. Optional: set **build watch paths** to `site/**` and `wrangler.jsonc` so unrelated pushes do not trigger a build.
+7. Optional: set **build watch paths** to `site/**`, `worker/**` and `wrangler.jsonc` so unrelated pushes do not trigger a build.
 
 Every push to `main` then deploys the site.
 
