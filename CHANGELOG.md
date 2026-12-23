@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **OS-aware General settings labels:** **Settings → General** now adapts startup, tray/menu bar, and unread-badge wording to Windows, macOS, and Linux (hiding the unread-badge toggle on Linux, where no badge is shown).
 - **The "more" dots were nearly invisible:** the **···** icon (in the reader and the sidebar account rows) now draws solid dots at the same weight as the other icons.
 
 ## [1.6.0] - 2026-12-22
