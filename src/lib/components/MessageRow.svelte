@@ -39,8 +39,9 @@
     oncontext: (event: MouseEvent) => void;
     ontoggleflag: () => void;
     ondelete: () => void;
+    onmore?: (event: MouseEvent) => void;
   }
-  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, folderRole = null, showUnverifiedMarker = false, onpress, onchoose, onopenwindow, oncontext, ontoggleflag, ondelete }: Props = $props();
+  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, folderRole = null, showUnverifiedMarker = false, onpress, onchoose, onopenwindow, oncontext, ontoggleflag, ondelete, onmore }: Props = $props();
 
   const canDelete = $derived(rowRef(m) !== null);
   const unverifiedMarker = $derived(showListAuthenticityMarker(m.senderState, folderRole, showUnverifiedMarker));
@@ -119,6 +120,20 @@
     >
       <Icon name="star" size={14} filled={m.flagged} />
     </button>
+    <button
+      type="button"
+      tabindex="-1"
+      class="more-btn"
+      aria-haspopup="menu"
+      aria-label={t("common.moreActions")}
+      title={t("common.moreActions")}
+      onclick={(event) => {
+        event.stopPropagation();
+        onmore?.(event);
+      }}
+    >
+      <Icon name="more" size={15} />
+    </button>
     {#if canDelete}
       <button
         type="button"
@@ -172,7 +187,7 @@
   }
   .row.compact .date {
     order: 5;
-    margin-inline-end: 52px;
+    margin-inline-end: 72px;
   }
   /* Only while the list is driven from the keyboard (MessageList sets .kbd), never after a click. */
   :global(.list.kbd:focus-visible) .row.cursor {
@@ -353,12 +368,13 @@
   .cell.actions {
     position: absolute;
     inset-inline-end: 10px;
-    top: 31px;
-    bottom: 8px;
+    top: 28px;
+    bottom: 6px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     align-items: center;
+    gap: 2px;
   }
   .row:not(.compact):not(.no-preview) {
     min-height: 90px;
@@ -366,17 +382,17 @@
   .row.no-preview .cell.actions {
     bottom: auto;
     flex-direction: row;
-    gap: 8px;
+    gap: 4px;
   }
   .row.no-preview .line2 {
-    padding-inline-end: 52px;
+    padding-inline-end: 72px;
   }
   .row.compact .cell.actions {
     top: 50%;
     bottom: auto;
     transform: translateY(-50%);
     flex-direction: row;
-    gap: 8px;
+    gap: 4px;
   }
   .line2 {
     padding-inline-end: 22px;
@@ -390,6 +406,7 @@
     mask-image: linear-gradient(to left, #000 calc(100% - 38px), transparent calc(100% - 24px));
   }
   .star,
+  .more-btn,
   .delete-btn {
     display: grid;
     place-items: center;
@@ -407,6 +424,9 @@
       color var(--dur-fast) var(--ease),
       background-color var(--dur-fast) var(--ease);
   }
+  .more-btn {
+    color: var(--row-text, var(--text-primary));
+  }
   .row:hover .star,
   .row.cursor .star,
   .row.open .star,
@@ -418,6 +438,15 @@
   }
   .star.on {
     color: var(--row-flag, var(--data-flagged));
+  }
+  .row:hover .more-btn,
+  .row:focus-within .more-btn,
+  .row.cursor .more-btn,
+  .row.open .more-btn {
+    opacity: 1;
+  }
+  .more-btn:hover {
+    background: var(--action-quiet-hover);
   }
   .row:hover .delete-btn,
   .row:focus-within .delete-btn {

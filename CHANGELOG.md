@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **The "more" dots were nearly invisible:** the **···** icon (in the reader and the sidebar account rows) now draws solid dots at the same weight as the other icons.
+- **High-visibility vertical `⋮` menus and email row actions:** replaced all "more actions" triggers with solid vertical 3-dot (`⋮`) icons, improved resting contrast and hover states across the sidebar, selected folders (including Brisa), inline composer, reader toolbar, and settings cards, and added a `⋮` actions button to message and conversation rows.
 
 ## [1.6.0] - 2026-12-22
 

@@ -53,4 +53,32 @@ describe("message row context menu: print and export", () => {
     expect((await screen.findByRole("menuitem", { name: "Print / Save PDF" })).hasAttribute("disabled")).toBe(true);
     expect((await screen.findByRole("menuitem", { name: "Export .eml" })).hasAttribute("disabled")).toBe(true);
   });
+
+  it("opens the row menu anchored to the row's more-actions button and preserves multi-selection", async () => {
+    const user = userEvent.setup();
+    mail.selectAllVisible();
+    render(MessageList);
+    const moreButtons = screen.getAllByRole("button", { name: "More actions" });
+    expect(moreButtons).toHaveLength(2);
+    vi.spyOn(moreButtons[0], "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      right: 120,
+      top: 40,
+      bottom: 60,
+      width: 20,
+      height: 20,
+      x: 100,
+      y: 40,
+      toJSON: () => ({}),
+    });
+
+    await user.click(moreButtons[0]);
+
+    expect(mail.ui.menu).toEqual({
+      at: { x: 120, y: 60 },
+      rows: [mail.list.messages[0].id, mail.list.messages[1].id],
+    });
+    expect(await screen.findByRole("menu", { name: "Message actions" })).toBeTruthy();
+    expect(mail.selection.selected.size).toBe(2);
+  });
 });

@@ -802,13 +802,15 @@ button {
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   transition:
     background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
 }
 .icon-btn:hover:not(:disabled) {
   background: var(--action-quiet-hover);
+  border-color: var(--border-subtle);
   color: var(--text-primary);
 }
 .icon-btn:disabled {
