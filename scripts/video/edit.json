@@ -1,6 +1,6 @@
 {
-  "title": "Mindy — Product Tour",
-  "version": 1,
+  "title": "Mindy — Live Product Tour",
+  "version": 2,
   "fps": 30,
   "width": 1920,
   "height": 1080,
@@ -20,8 +20,8 @@
       "end_s": 8.0,
       "kind": "chapter",
       "label": "All accounts, one inbox",
-      "plates": ["v01_unified.png", "v02_flagged.png"],
-      "cut_s": 5.2
+      "clip": "clip1_unified.webm",
+      "clip_span_s": 9.2
     },
     {
       "id": "beat2_organize",
@@ -30,8 +30,8 @@
       "end_s": 16.0,
       "kind": "chapter",
       "label": "Organize in seconds",
-      "plates": ["v03_multiselect.png", "v04_contextmenu.png", "v05_moved_undo.png", "v06_undone.png"],
-      "cuts_s": [9.8, 12.0, 14.2]
+      "clip": "clip2_organize.webm",
+      "clip_span_s": 9.5
     },
     {
       "id": "beat3_privacy",
@@ -40,7 +40,8 @@
       "end_s": 24.0,
       "kind": "chapter",
       "label": "Privacy you can see",
-      "plates": ["v07_privacy_reader.png"]
+      "clip": "clip3_privacy.webm",
+      "clip_span_s": 7.3
     },
     {
       "id": "beat4_reply",
@@ -49,8 +50,8 @@
       "end_s": 32.0,
       "kind": "chapter",
       "label": "Reply without fear",
-      "plates": ["v08_inline_reply.png", "v09_undo_send.png"],
-      "cut_s": 28.0
+      "clip": "clip4_reply.webm",
+      "clip_span_s": 9.0
     },
     {
       "id": "beat5_search_contacts",
@@ -59,9 +60,8 @@
       "end_s": 40.0,
       "kind": "chapter",
       "label": "Find everything & everyone",
-      "plates": ["v10_search.png", "v11_contact_card.png"],
-      "split_s": 35.8,
-      "split_end_s": 36.25
+      "clip": "clip5_search_contacts.webm",
+      "clip_span_s": 7.55
     },
     {
       "id": "beat6_themes_lockup",
