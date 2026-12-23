@@ -27,6 +27,8 @@ function makeRow(overrides: Partial<ConversationRow> = {}): ListRow {
       },
       count: 3,
       unread: false,
+      to: [],
+      hasAttachments: false,
       members: [ref("acc", "INBOX", 42, 1), ref("acc", "INBOX", 41, 1), ref("acc", "INBOX", 40, 1)],
       complete: true,
       ...overrides,
@@ -151,5 +153,55 @@ describe("ConversationRow", () => {
     expect(onchoose).not.toHaveBeenCalled();
     expect(ontoggleflag).not.toHaveBeenCalled();
     expect(onopenwindow).not.toHaveBeenCalled();
+  });
+
+  it("renders a more-actions button in the action cell and calls onmore without triggering row navigation", async () => {
+    const onpress = vi.fn();
+    const onchoose = vi.fn();
+    const onopenwindow = vi.fn();
+    const ontoggleflag = vi.fn();
+    const ondelete = vi.fn();
+    const onmore = vi.fn();
+    const { container } = render(ConversationRowComponent, {
+      props: {
+        ...baseProps,
+        message: makeRow(),
+        onpress,
+        onchoose,
+        onopenwindow,
+        ontoggleflag,
+        ondelete,
+        onmore,
+      },
+    });
+    const cells = within(container).getAllByRole("gridcell");
+    expect(cells).toHaveLength(2);
+    const moreBtn = within(cells[1]).getByRole("button", { name: "Actions for Compiler meeting moved" });
+    expect(moreBtn.getAttribute("aria-haspopup")).toBe("menu");
+    expect(moreBtn.getAttribute("title")).toBe("More actions");
+    expect(moreBtn.getAttribute("tabindex")).toBe("-1");
+    expect(moreBtn.classList.contains("more-btn")).toBe(true);
+
+    await fireEvent.pointerDown(moreBtn, { button: 0, isPrimary: true });
+    await fireEvent.click(moreBtn);
+    await fireEvent.dblClick(moreBtn);
+
+    expect(onmore).toHaveBeenCalledTimes(1);
+    expect(onpress).not.toHaveBeenCalled();
+    expect(onchoose).not.toHaveBeenCalled();
+    expect(ontoggleflag).not.toHaveBeenCalled();
+    expect(ondelete).not.toHaveBeenCalled();
+    expect(onopenwindow).not.toHaveBeenCalled();
+  });
+
+  it("displays recipients instead of (no recipients) when showRecipients is true", () => {
+    const { container } = render(ConversationRowComponent, {
+      props: {
+        ...baseProps,
+        showRecipients: true,
+        message: makeRow({ to: [{ name: "Ada Lovelace", email: "ada@example.com" }] }),
+      },
+    });
+    expect(container.querySelector(".from")?.textContent).toBe("To: Ada Lovelace");
   });
 });

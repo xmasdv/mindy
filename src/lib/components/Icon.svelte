@@ -41,13 +41,9 @@
     contactsEmpty: "M4 5h16v14H4zM9 11a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM5.8 17.5a3.6 3.6 0 0 1 6.4 0M15 9.5h3M15 13h3",
     chevronRight: "m9 6 6 6-6 6",
     chevronDown: "m6 9 6 6 6-6",
-    /** Three dots. Each is a circle of radius 0.9 stroked at 1.75, so it reads as a solid dot like the other glyphs' weight. */
-    more: "M5.1 12a.9.9 0 1 0 1.8 0 .9.9 0 1 0-1.8 0M11.1 12a.9.9 0 1 0 1.8 0 .9.9 0 1 0-1.8 0M17.1 12a.9.9 0 1 0 1.8 0 .9.9 0 1 0-1.8 0",
     user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0",
     palette: "M12 3a9 9 0 0 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2zM7.5 12.5h.01M9.5 8h.01M14.5 8h.01",
     info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5h.01",
-    /** Six dots: a row that can be dragged. */
-    grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
     paperclip: "m20 11.5-8.2 8.2a5 5 0 0 1-7-7L13 4.5a3.3 3.3 0 0 1 4.7 4.7l-8.3 8.3a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6",
     download: "M12 4v11M7 10l5 5 5-5M5 20h14",
     printer: "M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2M6 14h12v7H6z",
@@ -92,7 +88,20 @@
   aria-hidden={label ? undefined : "true"}
   focusable="false"
 >
-  <path d={PATHS[name] ?? PATHS.folder} />
+  {#if name === "more"}
+    <circle cx="12" cy="5" r="1.85" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.85" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="19" r="1.85" fill="currentColor" stroke="none" />
+  {:else if name === "grip"}
+    <circle cx="9" cy="6" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="6" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="9" cy="12" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="12" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="9" cy="18" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="18" r="1.3" fill="currentColor" stroke="none" />
+  {:else}
+    <path d={PATHS[name] ?? PATHS.folder} />
+  {/if}
 </svg>
 
 <style>

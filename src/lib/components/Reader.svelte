@@ -541,6 +541,9 @@
   .tb.danger:hover:not(:disabled) {
     color: var(--status-danger);
   }
+  .tb[data-more] {
+    color: var(--text-primary);
+  }
   @container (max-width: 760px) {
     .lbl {
       display: none;
