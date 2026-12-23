@@ -51,7 +51,7 @@
   let nameInput = $state<HTMLInputElement>();
   let editorRef: Editor | null = null;
   /** Remote images that failed to embed while this sheet is open: not fetched again. */
-  let failedImages = new SvelteSet<string>();
+  const failedImages = new SvelteSet<string>();
   let imageProblems = $state<string[]>([]);
   let defaultError = $state<string | null>(null);
   let menu = $state<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
@@ -114,7 +114,7 @@
     editorRef = null;
     saveState = "idle";
     error = null;
-    failedImages = new SvelteSet();
+    failedImages.clear();
     imageProblems = [];
   }
 
@@ -310,7 +310,7 @@
         {/if}
         <div class="editor-box">
           {#if editorMode === "visual"}
-            <RichTextEditor content={initialHtml} label={t("compose.signature")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onHtmlTextPaste={handleHtmlTextPaste} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
+            <RichTextEditor content={initialHtml} label={t("compose.signature")} remoteImages {failedImages} maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onHtmlTextPaste={handleHtmlTextPaste} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
           {:else}
             <textarea
               class="html-editor"

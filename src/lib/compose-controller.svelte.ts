@@ -6,7 +6,7 @@ import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { api, isTauri } from "#lib/api";
 import { userMessage } from "#lib/errors";
-import { applySignature, composeHtml, inlineImageBytes, removeMissingRawSignatures } from "#lib/editor/extensions";
+import { applySignature, composeHtml, inlineImageBytes, refreshRawSignatures, removeMissingRawSignatures } from "#lib/editor/extensions";
 import { signatureKindFor } from "#lib/signatures";
 import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
 import { plainTextToHtml } from "#lib/os-open";
@@ -199,6 +199,7 @@ export class ComposeController {
               if (this.signatureId && removed.includes(this.signatureId)) {
                 this.signatureId = "";
               }
+              refreshRawSignatures(this.editor);
             }
           });
         }

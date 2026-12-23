@@ -86,6 +86,13 @@ describe("signature preview", () => {
     expect(out).not.toContain("evil.example");
     expect(out).toContain("data:image/png;base64,AAAA");
   });
+
+  it("treats NBSP-prefixed or non-raster data URIs as non-data images", () => {
+    const out = previewHtml('<img src="\u00A0data:image/png;base64,AAAA"><img src="data:image/svg+xml;base64,PHN2Zz4="><img src="  DATA:image/webp;base64,UklGRg==">');
+    expect(out).not.toContain("\u00A0data:");
+    expect(out).not.toContain("svg+xml");
+    expect(out).toContain("DATA:image/webp;base64,UklGRg==");
+  });
 });
 
 /** Lets mock-API calls (which wait on a timer) finish under fake timers. */

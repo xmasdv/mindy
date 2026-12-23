@@ -269,6 +269,9 @@ export const en = {
   "editor.imageSmall": "Small",
   "editor.imageMedium": "Medium",
   "editor.imageOriginal": "Original",
+  "editor.signatureImageNotSaved": "Image not saved in the signature",
+  "editor.signatureImageSaving": "Saving image…",
+  "editor.signatureImageSaveFailed": "Image could not be saved",
 
   // Reader
   "reader.section": "Message",

@@ -949,4 +949,79 @@ describe("composer Tab path and quoted original removal", () => {
     await vi.waitFor(() => expect(textbox.textContent).not.toContain("RAW-DRAFT"));
     expect(textbox.querySelector('[data-mindy-signature="raw1"]')).toBeNull();
   });
+
+  it("updates node view and sends plain markup when an open raw signature is edited down to plain HTML in Settings", async () => {
+    mail.prefs.signatures = [{ id: "raw1", name: "Table", html: "<table><tr><td>RAW-TABLE</td></tr></table>" }];
+    mail.prefs.signatureDefaults = { a: "raw1" };
+    const listSpy = vi.spyOn(api, "listSignatures").mockResolvedValue({
+      signatures: [{ id: "raw1", name: "Table", html: "<p>Plain updated</p>" }],
+      defaults: { a: "raw1" },
+      replyDefaults: {},
+    });
+    const sendSpy = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+
+    render(ComposerTestHost, { draft: { ...emptyDraft("a"), to: "x@y.z", subject: "Hi" } });
+    const dialog = await screen.findByRole("main", { name: "New message", hidden: true });
+    const textbox = await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
+    expect(textbox.textContent).toContain("RAW-TABLE");
+
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(listSpy).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(textbox.textContent).toContain("Plain updated"));
+    expect(textbox.textContent).not.toContain("RAW-TABLE");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const sendBtn = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
+      sendBtn.click();
+      await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledOnce());
+      const content = sendSpy.mock.calls[0][2] as { html: string; text: string };
+      expect(content.html).toContain('<div data-mindy-signature="raw1"><p>Plain updated</p></div>');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("loads quoted original remote images on Show images while keeping un-embedded signature images as placeholders", async () => {
+    mail.prefs.signatures = [{ id: "ord1", name: "Ord", html: '<p>Ana <img src="https://sig.example/beacon.png"></p>' }];
+    const draftRef = { accountId: "a", folder: "Drafts", uid: 9, uidValidity: 1 };
+    const getDraftSpy = vi.spyOn(api, "getDraft").mockResolvedValue({
+      message: {
+        html: '<p>Reply</p><div data-mindy-signature="ord1"><p>Ana <img src="https://sig.example/beacon.png"></p></div><div data-mindy-quote><p>Orig <img src="https://quote.example/pic.png"></p></div>',
+      },
+    } as never);
+
+    render(ComposerTestHost, {
+      draft: {
+        ...emptyDraft("a"),
+        mode: "reply",
+        resume: {
+          draft: draftRef,
+          html: '<p>Reply</p><div data-mindy-signature="ord1"><p>Ana <img src="https://sig.example/beacon.png"></p></div><div data-mindy-quote><p>Orig</p></div>',
+          identityId: null,
+          remoteImages: "blocked",
+        },
+      },
+    });
+
+    const dialog = await screen.findByRole("main", { name: "Reply", hidden: true });
+    const textbox = await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
+    expect(textbox.querySelector('img[src="https://sig.example/beacon.png"]')).toBeNull();
+    expect(within(dialog).getByRole("img", { name: "Image not saved in the signature", hidden: true })).toBeTruthy();
+
+    const showBtn = await vi.waitFor(() => {
+      const b = within(dialog).getByRole("button", { name: "Show images", hidden: true }) as HTMLButtonElement;
+      if (b.disabled) throw new Error("not ready");
+      return b;
+    });
+    showBtn.click();
+    await vi.waitFor(() => expect(getDraftSpy).toHaveBeenCalledOnce());
+    await vi.waitFor(() => {
+      expect(textbox.querySelector('[data-mindy-quote] img[src="https://quote.example/pic.png"]')).not.toBeNull();
+    });
+    expect(textbox.querySelector('[data-mindy-signature="ord1"] img')).toBeNull();
+    expect(within(dialog).getByRole("img", { name: "Image not saved in the signature", hidden: true })).toBeTruthy();
+  });
 });

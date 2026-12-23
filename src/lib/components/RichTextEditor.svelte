@@ -7,7 +7,7 @@
   import StarterKit from "@tiptap/starter-kit";
   import { onMount, untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { QuotedOriginal, RawSignatureBlock, ResizableImage, SignatureBlock, insertSize, isSingleUnusableImageHtml, sanitizePastedHtml, wrapEditorGetHTML } from "#lib/editor/extensions";
+  import { QuotedOriginal, RawSignatureBlock, ResizableImage, SignatureBlock, insertSize, isImageBlockedInDoc, isSingleUnusableImageHtml, sanitizePastedHtml, wrapEditorGetHTML } from "#lib/editor/extensions";
   import { imageFitsBudget, looksLikeHtmlMarkup } from "#lib/signatures";
 
   type PreparedImage = { src: string; width?: number; height?: number; name?: string };
@@ -43,6 +43,8 @@
     hideQuote?: boolean;
     /** Resolves a saved signature id to its sanitized HTML for atomic raw signature blocks. */
     resolveSignature?: (id: string) => string | null;
+    /** Remote image URLs that failed to embed while editing a signature. */
+    failedImages?: ReadonlySet<string>;
   }
   let {
     content,
@@ -62,6 +64,7 @@
     flush = false,
     hideQuote = false,
     resolveSignature,
+    failedImages,
   }: Props = $props();
 
   let host: HTMLDivElement;
@@ -164,6 +167,13 @@
     buttons[nextIdx]?.focus();
   }
 
+  const placeholderRefreshers: Array<() => void> = [];
+
+  $effect(() => {
+    void failedImages?.size;
+    for (const refresh of placeholderRefreshers) refresh();
+  });
+
   onMount(() => {
     const resolveSig = (id: string) => resolveSignature?.(id) ?? null;
     // Wrap getHTML so saved raw-signature HTML is injected into the serialized string
@@ -188,6 +198,19 @@
             allowBase64: true,
             inline: true,
             resize: { enabled: true, minWidth: 32, minHeight: 32, alwaysPreserveAspectRatio: true },
+            blockNonDataImages: remoteImages,
+            placeholderForSrc: (src) => {
+              if (!remoteImages) return { label: t("editor.signatureImageNotSaved") };
+              if (failedImages?.has(src)) return { label: t("editor.signatureImageSaveFailed"), failed: true };
+              return { label: t("editor.signatureImageSaving") };
+            },
+            registerPlaceholder: (refresh) => {
+              placeholderRefreshers.push(refresh);
+              return () => {
+                const idx = placeholderRefreshers.indexOf(refresh);
+                if (idx !== -1) placeholderRefreshers.splice(idx, 1);
+              };
+            },
           }),
           RawSignatureBlock.configure({
             resolve: resolveSig,
@@ -249,6 +272,14 @@
   function active(name: string): boolean {
     void version;
     return !!editor?.isActive(name);
+  }
+
+  function activeResizableImage(): boolean {
+    void version;
+    if (!editor?.isActive("image")) return false;
+    const { from } = editor.state.selection;
+    const src = editor.getAttributes("image").src;
+    return !isImageBlockedInDoc(editor.state.doc, from, src, remoteImages);
   }
 
   type Chain = ReturnType<Editor["chain"]>;
@@ -440,7 +471,7 @@
       {#if linkError}<span class="err" role="alert">{linkError}</span>{/if}
     </div>
   {/if}
-  {#if active("image") && !disabled}
+  {#if activeResizableImage() && !disabled}
     <div class="link-bar image-bar" role="group" aria-label={t("editor.imageSize")}>
       <span class="size-label">{t("editor.imageSize")}</span>
       <button class="btn quiet small" type="button" onclick={() => applyImageScale(0.25)}>{t("editor.imageSmall")}</button>
@@ -625,5 +656,28 @@
     outline: 2px solid var(--border-focus);
     outline-offset: 2px;
     border-radius: var(--radius-sm);
+  }
+  .surface :global(.mindy-blocked-image) {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px var(--space-2);
+    margin: 0 2px;
+    border: 1px dashed var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    line-height: 1.4;
+    vertical-align: middle;
+    user-select: none;
+  }
+  .surface :global(.mindy-blocked-image[data-state="failed"]) {
+    border-color: var(--status-danger-border);
+    background: var(--status-danger-bg);
+    color: var(--status-danger);
+  }
+  .surface :global(.ProseMirror-selectednode.mindy-blocked-image) {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 1px;
   }
 </style>

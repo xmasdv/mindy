@@ -202,4 +202,67 @@ describe("signature sheet", () => {
     await user.click(preview);
     expect(await screen.findByRole("dialog", { name: "Edit signature", hidden: true })).toBeTruthy();
   });
+
+  it("never mounts a remote img on HTML paste in Visual mode, shows pending placeholder, adopts data URI, and shows failed placeholder on imageFailures", async () => {
+    const remote = "https://cdn.example/paste.png";
+    const remoteFail = "https://cdn.example/fail.png";
+    const save = vi.spyOn(api, "saveSignature")
+      .mockResolvedValueOnce({
+        id: "s1",
+        name: "Work",
+        html: `<p>Ana</p><p><img src="${IMAGE.src}"></p>`,
+        replacements: [{ src: remote, replacement: IMAGE.src }],
+        imageFailures: [],
+      })
+      .mockResolvedValueOnce({
+        id: "s1",
+        name: "Work",
+        html: `<p>Ana</p><p><img src="${remoteFail}"></p>`,
+        replacements: [],
+        imageFailures: [{ url: remoteFail, kind: "unreadable" }],
+      });
+
+    const { dialog } = await openSheet();
+    const visualBox = within(dialog).getByRole("textbox", { name: "Signature", hidden: true });
+    const dt = new DataTransfer();
+    dt.setData("text/html", `<p>Hi <img src="${remote}"></p>`);
+    visualBox.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+
+    await tick();
+    expect(visualBox.querySelector(`img[src="${remote}"]`)).toBeNull();
+    expect(within(dialog).getByRole("img", { name: "Saving image…", hidden: true })).toBeTruthy();
+
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 4000 });
+    expect(save.mock.calls[0][0].html).toContain(remote);
+
+    await vi.waitFor(() => {
+      const img = visualBox.querySelector<HTMLImageElement>(`img[src="${IMAGE.src}"]`);
+      expect(img, visualBox.innerHTML).not.toBeNull();
+    });
+
+    // Now paste a failing remote image and verify the failed placeholder state.
+    const dt2 = new DataTransfer();
+    dt2.setData("text/html", `<p>Fail <img src="${remoteFail}"></p>`);
+    visualBox.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt2, bubbles: true, cancelable: true }));
+    await tick();
+    expect(visualBox.querySelector(`img[src="${remoteFail}"]`)).toBeNull();
+    expect(within(dialog).getByRole("img", { name: "Saving image…", hidden: true })).toBeTruthy();
+
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2), { timeout: 4000 });
+    await vi.waitFor(() => {
+      expect(within(dialog).getByRole("img", { name: "Image could not be saved", hidden: true })).toBeTruthy();
+    });
+    expect(within(dialog).getByText(`${remoteFail}: The image can't be read.`)).toBeTruthy();
+  });
+
+  it("never mounts a remote img when typing Markdown image syntax in Visual mode", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openSheet();
+    const visualBox = within(dialog).getByRole("textbox", { name: "Signature", hidden: true });
+    await user.click(visualBox);
+    await user.type(visualBox, "![[logo](https://evil.example/md.png) ");
+    await tick();
+    expect(visualBox.querySelector('img[src="https://evil.example/md.png"]')).toBeNull();
+    expect(within(dialog).getByRole("img", { name: "Saving image…", hidden: true })).toBeTruthy();
+  });
 });

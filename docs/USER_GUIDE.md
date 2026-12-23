@@ -226,7 +226,7 @@ Open **Settings → Composing**.
 
 **Images in signatures.** Mindy makes signature images travel inside the message, so the recipient's mail client does not have to load them from the web (and does not block them):
 
-- When you save a signature, any image it points to on the web (a logo pasted from a website or an imported HTML signature) is downloaded **once**, optimized and stored in the signature. Sending never downloads anything again. If an image cannot be downloaded, it stays as a link and the rest of the signature saves normally.
+- When you save a signature, any image it points to on the web (a logo pasted from a website or an imported HTML signature) is downloaded **once**, optimized and stored in the signature. Sending never downloads anything again. If an image cannot be downloaded, it stays as a link and the rest of the signature saves normally. Mindy only displays signature images that are saved inside the signature; if an image could not be saved, Mindy shows a notice in its place instead of loading it from the internet.
 - The **image** button in the signature editor opens a file picker (PNG, JPEG, GIF or WebP). The image is checked, shrunk when it is wider than 600 px or larger than 150 KB, and inserted at the cursor.
 - **Optimize signatures** (next to **New signature**) does the same for the signatures you already have and shows a summary: how many images were embedded, how many were optimized and which failed, with the reason.
 - When you send, each image is attached to the message as an inline image (shown in place by Gmail, Outlook, Apple Mail and other desktop clients; some clients also list it as an attachment). Links and layout are unchanged.
