@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-23
+
 ### Added
 
 - **Visible update notice in the main window:** when a newer version is available, the main window shows a persistent **Update available** button in the title bar and one toast notification per version; clicking either opens **Settings → Updates** on **Install update…** so you can install with one click, while Mindy re-checks silently every 6 hours and on focus when stale.
@@ -15,16 +17,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - **New teal app icon:** the Mindy app icon is a teal tile with a brand-blue left arc and a light-blue right arc, replacing the blue-navy tile; the red unread badge is unchanged.
-- Windows notifications show the new teal app icon.
-- **Reader toolbar shows its actions:** **Report spam / Not spam**, **Print / Save PDF**, **Export .eml** and **Show original** are icon buttons in the reader and the message window instead of being hidden in the **···** menu. Actions fold into **···** one at a time, from the end, as the window narrows, instead of at a single width breakpoint. **Show original** shows its on or off state.
+- **Windows notifications** show the new teal app icon.
+- **Reader toolbar shows its actions:** **Report spam / Not spam**, **Print / Save PDF**, **Export .eml** and **Show original** are icon buttons in the reader and the message window instead of being hidden in the **⋮** menu. Actions fold into **⋮** one at a time, from the end, as the window narrows, instead of at a single width breakpoint. **Show original** shows its on or off state.
 
 ### Fixed
 
 - **Signature images never load from the internet:** un-embedded remote signature images now render as a neutral placeholder in the composer and Settings Visual editor (updating to the embedded image once saved, or showing the failure notice) instead of mounting an `<img>` element, while keeping outgoing mail unchanged and injecting resolved plain markup for open raw signature wrappers.
 - **Signatures UX and HTML support:** signature cards are now clickable across the entire card (not just the title), deleting a signature shows an inline **Undo** row inside Settings above the dialog backdrop, clicking **Done** with an empty name blocks closing and focuses the name field, the signature editor includes a **Visual / HTML** switch (opening table/styled or remote-image signatures in HTML mode, disabling Visual mode when HTML formatting or remote images are present, and auto-switching when HTML markup is pasted), card previews and `RawSignatureBlock` strip non-`data:` images from the DOM so unembedded remote images are never fetched by the webview, HTML signatures with tables or inline styles are preserved intact in the composer and across draft save/reopen (while stripping signature markers from sent and incoming mail), and the compose window's **Signature** picker stays visible, fits at the 560 px minimum width, and refreshes (removing deleted signatures) when the window regains focus.
 - **OS-aware General settings labels:** **Settings → General** now adapts startup, tray/menu bar, and unread-badge wording to Windows, macOS, and Linux (hiding the unread-badge toggle on Linux, where no badge is shown).
-- **The "more" dots were nearly invisible:** the **···** icon (in the reader and the sidebar account rows) now draws solid dots at the same weight as the other icons.
-- **High-visibility vertical `⋮` menus and email row actions:** replaced all "more actions" triggers with solid vertical 3-dot (`⋮`) icons, improved resting contrast and hover states across the sidebar, selected folders (including Brisa), inline composer, reader toolbar, and settings cards, and added a `⋮` actions button to message and conversation rows.
+- **High-visibility vertical `⋮` menus and email row actions:** replaced all "more actions" triggers with solid vertical 3-dot (`⋮`) icons at the same visual weight as other icons, improved resting contrast and hover states across the sidebar, selected folders (including Brisa), inline composer, reader toolbar, and settings cards, and added a `⋮` actions button to message and conversation rows.
 - **Conversation list sync, recipients, and attachment filter:** conversation mode now syncs with the server instead of returning a frozen local cache, carries recipients (`to`) and attachment indicators (`hasAttachments`) from the latest message so **Sent**/**Drafts** rows and the **With attachments** quick filter work, clarifies in Settings that grouping applies inside a single folder of one account, and keeps the list consistent when toggling the setting.
 
 ## [1.6.0] - 2026-12-22
