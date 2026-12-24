@@ -7,8 +7,8 @@
 //! - a per-host priority gate allowing at most one handshake in flight at a
 //!   time (interactive requests ahead of background watchers/status),
 //! - a short pacing interval between consecutive connects to the same host,
-//! - one exponential backoff after a connect timeout or a refused/aborted
-//!   connection (30 s, 1, 2, 4, 8, then 15 minutes), and
+//! - one exponential backoff after a connect timeout, a refused/aborted
+//!   connection, or a server-busy response (30 s, 1, 2, 4, 8, then 15 minutes), and
 //! - shared rolling burst and hourly connection budgets.
 
 use std::collections::{HashMap, VecDeque};
@@ -25,9 +25,9 @@ pub const MAX_CONNECTS_PER_WINDOW: usize = 30;
 pub const MAX_CONNECTS_PER_WINDOW_CAP: usize = 96;
 pub const WINDOW: Duration = Duration::from_secs(60 * 60);
 
-/// Most new connections per host in any rolling [`BURST_WINDOW`] (base for 1-4 accounts).
+/// Most new connections per host in any rolling [`BURST_WINDOW`] (base for 1-2 accounts).
 pub const MAX_CONNECTS_PER_BURST: usize = 8;
-pub const MAX_CONNECTS_PER_BURST_CAP: usize = 16;
+pub const MAX_CONNECTS_PER_BURST_CAP: usize = 20;
 pub const BURST_WINDOW: Duration = Duration::from_secs(60);
 
 /// Burst and hourly slots reserved exclusively for [`Priority::Interactive`].
@@ -35,10 +35,10 @@ pub const INTERACTIVE_BURST_RESERVE: usize = 2;
 pub const INTERACTIVE_WINDOW_RESERVE: usize = 6;
 
 /// Rolling 60-second burst budget for a host with `accounts_on_host` accounts:
-/// `max(8, 2 * N).min(16)`.
+/// `max(8, 3 * N).min(20)`.
 pub fn host_burst_budget(accounts_on_host: usize) -> usize {
     accounts_on_host
-        .saturating_mul(2)
+        .saturating_mul(3)
         .clamp(MAX_CONNECTS_PER_BURST, MAX_CONNECTS_PER_BURST_CAP)
 }
 
@@ -131,6 +131,8 @@ pub enum Outcome {
     NoAnswer,
     /// The connection was refused or aborted.
     Refused,
+    /// The server answered that it is temporarily busy or limiting connections.
+    Busy,
 }
 
 pub fn classify<T>(result: &AppResult<T>) -> Outcome {
@@ -140,8 +142,9 @@ pub fn classify<T>(result: &AppResult<T>) -> Outcome {
     }
 }
 
-/// Decided from the typed cause of the failure (`io::ErrorKind`, a timeout),
-/// never from error text, which the operating system words in its own language.
+/// Decided from the typed cause of the failure (`io::ErrorKind`, a timeout, or
+/// a temporary busy/limit response), never from error text, which the operating
+/// system words in its own language.
 fn classify_error(error: &AppError) -> Outcome {
     match error {
         AppError::Network(net) => match net.cause {
@@ -151,6 +154,8 @@ fn classify_error(error: &AppError) -> Outcome {
         },
         // An attempt cut off by its time limit got no answer either.
         AppError::Timeout => Outcome::NoAnswer,
+        // Temporary server load or connection limits (UNAVAILABLE, LIMIT, INUSE, SERVERBUG).
+        AppError::Busy(_) => Outcome::Busy,
         _ => Outcome::Reached,
     }
 }
@@ -432,7 +437,7 @@ impl HostGuard {
                 host.timeouts = 0;
                 host.blocked_until = None;
             }
-            Outcome::NoAnswer | Outcome::Refused => {
+            Outcome::NoAnswer | Outcome::Refused | Outcome::Busy => {
                 host.failures = host.failures.saturating_add(1);
                 host.timeouts = if outcome == Outcome::NoAnswer {
                     host.timeouts + 1
@@ -442,11 +447,13 @@ impl HostGuard {
                 let wait = BACKOFF[(host.failures as usize - 1).min(BACKOFF.len() - 1)];
                 host.blocked_until = Some(now + wait);
                 // Once per pause, not once per attempt.
-                crate::logging::log_host(if outcome == Outcome::NoAnswer {
-                    crate::logging::HostEvent::NoAnswer
-                } else {
-                    crate::logging::HostEvent::Refused
-                });
+                let event = match outcome {
+                    Outcome::NoAnswer => crate::logging::HostEvent::NoAnswer,
+                    Outcome::Refused => crate::logging::HostEvent::Refused,
+                    Outcome::Busy => crate::logging::HostEvent::Busy,
+                    Outcome::Reached => unreachable!(),
+                };
+                crate::logging::log_host(event);
             }
         }
     }
@@ -619,6 +626,10 @@ mod tests {
         Err(AppError::network(NetCause::Refused, "connection refused"))
     }
 
+    fn busy() -> AppResult<()> {
+        Err(AppError::Busy("UNAVAILABLE".into()))
+    }
+
     async fn advance(d: Duration) {
         tokio::time::advance(d).await;
     }
@@ -658,6 +669,57 @@ mod tests {
             Err(AppError::HostPaused { .. })
         ));
         assert_eq!(server.connects.get(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn busy_response_backs_off_the_host_without_triggering_firewall_warning() {
+        let guard = HostGuard::default();
+        let server = Server::new(vec![busy(), busy(), busy(), busy()]);
+        for (i, expected_wait) in BACKOFF[..4].iter().copied().enumerate() {
+            let err = server.connect(&guard, "h").await.unwrap_err();
+            assert!(
+                matches!(err, AppError::Busy(_)),
+                "attempt {}: expected Busy, got {err:?}",
+                i + 1
+            );
+            assert_eq!(guard.wait("h"), Some(expected_wait));
+            assert_eq!(crate::state::lock(&guard.hosts)["h"].timeouts, 0);
+            assert_eq!(crate::state::lock(&guard.hosts)["h"].failures, i as u32 + 1);
+
+            // Another account on the same host is held back with HostPaused, not HostUnresponsive.
+            let paused = server.connect(&guard, "h").await.unwrap_err();
+            assert_eq!(paused.kind(), crate::error::ErrorKind::HostPaused);
+            assert_eq!(server.connects.get(), i as u32 + 1);
+
+            advance(expected_wait + Duration::from_secs(1)).await;
+        }
+
+        // Probe succeeds -> Outcome::Reached clears failures and pause.
+        server.connect(&guard, "h").await.unwrap();
+        assert_eq!(guard.wait("h"), None);
+        assert_eq!(crate::state::lock(&guard.hosts)["h"].failures, 0);
+        assert_eq!(crate::state::lock(&guard.hosts)["h"].timeouts, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn busy_response_resets_prior_timeout_streak() {
+        let guard = HostGuard::default();
+        let server = Server::new(vec![no_answer(), no_answer(), busy()]);
+        for _ in 0..2 {
+            let _ = server.connect(&guard, "h").await;
+            advance(guard.wait("h").unwrap() + Duration::from_secs(1)).await;
+        }
+        assert_eq!(crate::state::lock(&guard.hosts)["h"].timeouts, 2);
+
+        let err = server.connect(&guard, "h").await.unwrap_err();
+        assert!(matches!(err, AppError::Busy(_)), "{err:?}");
+        assert_eq!(crate::state::lock(&guard.hosts)["h"].timeouts, 0);
+        assert_eq!(crate::state::lock(&guard.hosts)["h"].failures, 3);
+        assert_eq!(guard.wait("h"), Some(BACKOFF[2]));
+        assert!(matches!(
+            server.connect(&guard, "h").await,
+            Err(AppError::HostPaused { .. })
+        ));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1017,6 +1079,10 @@ mod tests {
         assert_eq!(net(NetCause::Reset, "connection refused"), Outcome::Reached);
         assert_eq!(net(NetCause::Tls, "refused"), Outcome::Reached);
         assert_eq!(classify::<()>(&Err(AppError::Timeout)), Outcome::NoAnswer);
+        assert_eq!(
+            classify::<()>(&Err(AppError::Busy("UNAVAILABLE".into()))),
+            Outcome::Busy
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -1079,10 +1145,12 @@ mod tests {
     fn budget_scales_with_accounts_on_host_within_caps() {
         assert_eq!(host_burst_budget(0), 8);
         assert_eq!(host_burst_budget(1), 8);
-        assert_eq!(host_burst_budget(4), 8);
-        assert_eq!(host_burst_budget(5), 10);
-        assert_eq!(host_burst_budget(8), 16);
-        assert_eq!(host_burst_budget(12), 16);
+        assert_eq!(host_burst_budget(2), 8);
+        assert_eq!(host_burst_budget(3), 9);
+        assert_eq!(host_burst_budget(4), 12);
+        assert_eq!(host_burst_budget(6), 18);
+        assert_eq!(host_burst_budget(7), 20);
+        assert_eq!(host_burst_budget(12), 20);
 
         assert_eq!(host_window_budget(0), 30);
         assert_eq!(host_window_budget(1), 30);
