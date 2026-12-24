@@ -6,7 +6,7 @@ import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { emptyDraft, type ComposeDraft } from "./format";
-import type { Folder, FolderRole } from "./types";
+import type { Account, Folder, FolderRole } from "./types";
 import { cachedRow, live, ref, refOfRow, resetStore, select, typedError } from "./test-support";
 
 const locale = vi.hoisted(() => ({ value: "es-419" as "en" | "es-419" }));
@@ -27,7 +27,9 @@ beforeEach(() => {
   resetStore(mail);
   mail.list.unified = false;
   mail.list.current = { accountId: "a", folder: "INBOX" };
+  mail.accounts.items = [];
   mail.accounts.folders = { a: folders(), b: folders() };
+  mail.accounts.foldersError = {};
   mail.list.messages = [live("a", "INBOX", 1, 5, { seen: true }), live("a", "INBOX", 2, 5, { seen: false })];
   mail.list.total = 2;
   vi.spyOn(mail, "refreshStatus").mockResolvedValue();
@@ -180,5 +182,74 @@ describe("the context menu is explicit state", () => {
     mail.list.messages = [cachedRow("a", "INBOX", 1, 5)];
     mail.openMenu(null, mail.list.messages[0].id);
     expect(mail.ui.menu).toBeNull();
+  });
+});
+
+describe("action error toasts show the account display name instead of its UUID", () => {
+  const UUID = "06ff8171-2eac-436d-a694-0a19ee3b4bc1";
+  const makeAccount = (displayName: string, email = "ddv@example.com"): Account =>
+    ({ id: UUID, displayName, email, username: email } as Account);
+
+  beforeEach(() => {
+    locale.value = "en";
+    mail.list.current = { accountId: UUID, folder: "INBOX" };
+    mail.accounts.items = [makeAccount(" DDV ")];
+    mail.accounts.folders = { [UUID]: folders() };
+    mail.list.messages = [live(UUID, "INBOX", 1, 5)];
+    mail.list.total = 1;
+  });
+
+  it("uses the trimmed display name on delete, spam update and move failures without leaking the UUID", async () => {
+    const id = mail.list.messages[0].id;
+    const err = typedError("refused", "mailbox busy");
+
+    vi.spyOn(api, "deleteMessages").mockRejectedValue(err);
+    await mail.deleteRows([id]);
+    expect(toasts.error).toHaveBeenLastCalledWith("Could not delete messages in INBOX (DDV): The server refused the request.");
+    expect(vi.mocked(toasts.error).mock.lastCall?.[0]).not.toContain(UUID);
+
+    vi.spyOn(api, "reportSpam").mockRejectedValue(err);
+    await mail.reportSpam(true, [id]);
+    expect(toasts.error).toHaveBeenLastCalledWith("Could not update messages in INBOX (DDV): The server refused the request.");
+    expect(vi.mocked(toasts.error).mock.lastCall?.[0]).not.toContain(UUID);
+
+    vi.spyOn(api, "moveMessages").mockRejectedValue(err);
+    await mail.moveSelected(UUID, "Junk", [id]);
+    expect(toasts.error).toHaveBeenLastCalledWith("Could not move messages in INBOX (DDV): The server refused the request.");
+    expect(vi.mocked(toasts.error).mock.lastCall?.[0]).not.toContain(UUID);
+  });
+
+  it("uses the display name on folder discovery failure and missing special folder toasts", async () => {
+    const id = mail.list.messages[0].id;
+    delete mail.accounts.folders[UUID];
+    vi.spyOn(api, "listFolders").mockRejectedValue(typedError("network", "offline"));
+    await mail.moveToSpecial("archive", [id]);
+    expect(toasts.error).toHaveBeenLastCalledWith("Could not load folders for account DDV: Could not reach the server. Check your connection. Retry loading folders.");
+    expect(vi.mocked(toasts.error).mock.lastCall?.[0]).not.toContain(UUID);
+
+    mail.accounts.folders = { [UUID]: [{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }] };
+    vi.spyOn(mail, "askForRole").mockResolvedValue(true);
+
+    await mail.moveToSpecial("archive", [id]);
+    expect(toasts.error).toHaveBeenLastCalledWith("No archive folder advertised for account DDV. Configure an archive folder on the server and refresh folders.");
+    expect(vi.mocked(toasts.error).mock.lastCall?.[0]).not.toContain(UUID);
+
+    await mail.moveToSpecial("junk", [id]);
+    expect(toasts.error).toHaveBeenLastCalledWith("No junk folder advertised for account DDV. Configure a junk folder on the server and refresh folders.");
+    expect(vi.mocked(toasts.error).mock.lastCall?.[0]).not.toContain(UUID);
+  });
+
+  it("falls back to email when displayName is empty, and to accountId only when the account is unknown", async () => {
+    const id = mail.list.messages[0].id;
+    vi.spyOn(api, "deleteMessages").mockRejectedValue(typedError("refused"));
+
+    mail.accounts.items = [makeAccount("   ", "ddv@example.com")];
+    await mail.deleteRows([id]);
+    expect(toasts.error).toHaveBeenLastCalledWith("Could not delete messages in INBOX (ddv@example.com): The server refused the request.");
+    expect(vi.mocked(toasts.error).mock.lastCall?.[0]).not.toContain(UUID);
+
+    mail.accounts.items = [];
+    await mail.deleteRows([id]);
+    expect(toasts.error).toHaveBeenLastCalledWith(`Could not delete messages in INBOX (${UUID}): The server refused the request.`);
   });
 });
