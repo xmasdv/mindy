@@ -1,7 +1,7 @@
 //! OAuth 2.0 for Google and Microsoft (installed-app flow with PKCE and a
 //! loopback redirect), plus the XOAUTH2 strings IMAP and SMTP use to sign in.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -508,10 +508,15 @@ struct UserInfo {
 }
 
 /// A short-lived access token.
+///
+/// Expiry tracks both the monotonic clock (`expires_at`, immune to backward
+/// wall-clock adjustments) and the wall clock (`expires_at_wall`, which
+/// advances across sleep/hibernation when the monotonic clock freezes).
 #[derive(Clone)]
 pub struct AccessToken {
     pub token: String,
     pub expires_at: Instant,
+    pub expires_at_wall: SystemTime,
 }
 
 impl std::fmt::Debug for AccessToken {
@@ -519,22 +524,35 @@ impl std::fmt::Debug for AccessToken {
         f.debug_struct("AccessToken")
             .field("token", &Redacted)
             .field("expires_at", &self.expires_at)
+            .field("expires_at_wall", &self.expires_at_wall)
             .finish()
     }
 }
 
 impl AccessToken {
-    fn from_response(resp: &TokenResponse) -> Self {
-        let lifetime = resp.expires_in.unwrap_or(3600);
+    /// Creates an access token valid for `ttl` against both monotonic and wall clocks.
+    pub fn with_ttl(token: String, ttl: Duration) -> Self {
         Self {
-            token: resp.access_token.clone(),
-            // Refresh a minute early so a token never expires mid-command.
-            expires_at: Instant::now() + Duration::from_secs(lifetime.saturating_sub(60)),
+            token,
+            expires_at: Instant::now() + ttl,
+            expires_at_wall: SystemTime::now() + ttl,
         }
     }
 
+    fn from_response(resp: &TokenResponse) -> Self {
+        let lifetime = resp.expires_in.unwrap_or(3600);
+        // Refresh a minute early so a token never expires mid-command.
+        let ttl = Duration::from_secs(lifetime.saturating_sub(60));
+        Self::with_ttl(resp.access_token.clone(), ttl)
+    }
+
+    /// True only when neither the monotonic clock nor the wall clock has passed expiry.
+    pub fn is_valid_at(&self, now: Instant, wall: SystemTime) -> bool {
+        now < self.expires_at && wall < self.expires_at_wall
+    }
+
     pub fn is_valid(&self) -> bool {
-        Instant::now() < self.expires_at
+        self.is_valid_at(Instant::now(), SystemTime::now())
     }
 }
 
@@ -1253,10 +1271,7 @@ mod tests {
             client_id: "cid".into(),
             client_secret: "csecret-x".into(),
         };
-        let access = AccessToken {
-            token: "ya29.access-x".into(),
-            expires_at: Instant::now(),
-        };
+        let access = AccessToken::with_ttl("ya29.access-x".into(), Duration::ZERO);
         let resp = TokenResponse {
             access_token: "ya29.access-x".into(),
             expires_in: Some(3600),
@@ -1276,6 +1291,31 @@ mod tests {
             assert!(out.contains("<redacted>"), "{out}");
         }
         assert!(format!("{client:?}").contains("cid"));
+    }
+
+    #[test]
+    fn access_token_expires_across_hibernation_and_backward_wall_clock_jumps() {
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        let token = AccessToken {
+            token: "tok".into(),
+            expires_at: now + Duration::from_secs(3000),
+            expires_at_wall: wall + Duration::from_secs(3000),
+        };
+        assert!(token.is_valid_at(now, wall));
+        // Hibernation: monotonic clock stayed frozen while wall clock jumped +2 h.
+        assert!(
+            !token.is_valid_at(now, wall + Duration::from_secs(7200)),
+            "wall-clock jump past expiry must invalidate cached token"
+        );
+        // Backward wall-clock adjustment: monotonic clock still enforces expiry.
+        assert!(
+            !token.is_valid_at(
+                now + Duration::from_secs(3600),
+                wall - Duration::from_secs(600),
+            ),
+            "monotonic expiry must hold even if wall clock moves backwards"
+        );
     }
 
     async fn send(port: u16, request: &str) -> String {

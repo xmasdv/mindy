@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **OAuth access tokens now recover automatically after hibernation:** cached Google and Microsoft access tokens check both monotonic and wall-clock expiry so tokens invalidated during sleep/hibernation refresh immediately, and a rejected cached OAuth token transparently refreshes and retries once (for both IMAP and SMTP) before pausing the account.
+
 ## [1.7.1] - 2026-12-23
 
 ### Added

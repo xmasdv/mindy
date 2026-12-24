@@ -737,24 +737,33 @@ impl AppState {
             .insert(account_id.to_string(), token);
     }
 
-    /// Resolves what an account signs in with. Google access tokens are
+    /// Resolves what an account signs in with. OAuth access tokens are
     /// refreshed when they expire.
     pub async fn credential(&self, account: &Account) -> AppResult<Credential> {
+        Ok(self.credential_with_origin(account).await?.0)
+    }
+
+    /// Resolves what an account signs in with and whether the credential came
+    /// from the in-memory OAuth access-token cache (`true`) rather than a fresh
+    /// token refresh or saved password (`false`).
+    pub async fn credential_with_origin(&self, account: &Account) -> AppResult<(Credential, bool)> {
         let secret = self.secret_store.get(&account.secret_key())?;
         match account.auth {
-            AuthMethod::Password => secret.map(Credential::Password).ok_or_else(|| {
-                AppError::Auth("No saved password; remove the account and add it again".into())
-            }),
+            AuthMethod::Password => secret
+                .map(|pw| (Credential::Password(pw), false))
+                .ok_or_else(|| {
+                    AppError::Auth("No saved password; remove the account and add it again".into())
+                }),
             AuthMethod::GoogleOauth => {
-                let bearer = self
-                    .bearer(&account.id, || async move {
+                let (bearer, from_cache) = self
+                    .bearer_with_origin(&account.id, || async move {
                         let refresh_token = secret.ok_or_else(|| {
                             AppError::sign_in(sign_in::EXPIRED, "Google sign-in expired")
                         })?;
                         oauth::refresh(&GoogleClient::from_env()?, &refresh_token).await
                     })
                     .await?;
-                Ok(Credential::Bearer(bearer))
+                Ok((Credential::Bearer(bearer), from_cache))
             }
             AuthMethod::MicrosoftOauth | AuthMethod::MicrosoftWorkOauth => {
                 let kind = if account.auth == AuthMethod::MicrosoftWorkOauth {
@@ -764,8 +773,8 @@ impl AppState {
                 };
                 let key = account.secret_key();
                 let account_id = account.id.clone();
-                let bearer = self
-                    .bearer(&account.id, || async move {
+                let (bearer, from_cache) = self
+                    .bearer_with_origin(&account.id, || async move {
                         let refresh_token = secret.ok_or_else(|| {
                             AppError::Auth(
                                 "Microsoft sign-in expired; remove the account and add it again"
@@ -792,7 +801,18 @@ impl AppState {
                         Ok(refreshed.access)
                     })
                     .await?;
-                Ok(Credential::Bearer(bearer))
+                Ok((Credential::Bearer(bearer), from_cache))
+            }
+        }
+    }
+
+    /// Evicts `account_id`'s cached access token only if it still matches the
+    /// rejected bearer string, so a concurrent refresh is never wiped.
+    async fn evict_cached_token_if_matches(&self, account_id: &str, rejected: &Credential) {
+        if let Credential::Bearer(bearer) = rejected {
+            let mut tokens = self.tokens.lock().await;
+            if tokens.get(account_id).is_some_and(|t| t.token == *bearer) {
+                tokens.remove(account_id);
             }
         }
     }
@@ -802,7 +822,22 @@ impl AppState {
     /// meanwhile wait for it and reuse its token) and the shared `tokens` map
     /// is NOT locked while it runs, so one slow token endpoint never stalls
     /// the other accounts.
+    #[cfg(test)]
     async fn bearer<F, Fut>(&self, account_id: &str, refresh: F) -> AppResult<String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = AppResult<AccessToken>>,
+    {
+        Ok(self.bearer_with_origin(account_id, refresh).await?.0)
+    }
+
+    /// Like `bearer`, also reporting whether the token came from the in-memory
+    /// cache (`true`) or was freshly refreshed by this call (`false`).
+    async fn bearer_with_origin<F, Fut>(
+        &self,
+        account_id: &str,
+        refresh: F,
+    ) -> AppResult<(String, bool)>
     where
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = AppResult<AccessToken>>,
@@ -814,7 +849,7 @@ impl AppState {
             .get(account_id)
             .filter(|t| t.is_valid())
         {
-            return Ok(token.token.clone());
+            return Ok((token.token.clone(), true));
         }
         let flight = lock(&self.refreshing)
             .entry(account_id.to_string())
@@ -829,7 +864,7 @@ impl AppState {
             .get(account_id)
             .filter(|t| t.is_valid())
         {
-            return Ok(token.token.clone());
+            return Ok((token.token.clone(), true));
         }
         let token = refresh().await?;
         let bearer = token.token.clone();
@@ -837,7 +872,7 @@ impl AppState {
             .lock()
             .await
             .insert(account_id.to_string(), token);
-        Ok(bearer)
+        Ok((bearer, false))
     }
 
     fn slot(&self, account_id: &str) -> SessionSlot {
@@ -921,8 +956,8 @@ impl AppState {
         if let Some(retryable) = self.is_auth_paused_retryable(&account.id) {
             return Err(auth_paused_error(retryable));
         }
-        let credential = match self.credential(account).await {
-            Ok(c) => c,
+        let (credential, from_cache) = match self.credential_with_origin(account).await {
+            Ok(resolved) => resolved,
             Err(e) => {
                 if e.is_auth() {
                     self.mark_auth_paused_with(&account.id, e.is_auth_retryable());
@@ -930,8 +965,31 @@ impl AppState {
                 return Err(e);
             }
         };
-        self.connect_with_priority(account, &credential, priority)
+        match self
+            .connect_with_priority_inner(account, &credential, priority, !from_cache)
             .await
+        {
+            Ok(session) => Ok(session),
+            Err(err) if from_cache && err.is_auth() => {
+                // A cached OAuth token may have expired (for example after
+                // sleep/hibernation). Refresh once and retry before pausing.
+                let (fresh, _) = match self.credential_with_origin(account).await {
+                    Ok(resolved) => resolved,
+                    Err(refresh_err) => {
+                        if refresh_err.is_auth() {
+                            self.mark_auth_paused_with(
+                                &account.id,
+                                refresh_err.is_auth_retryable(),
+                            );
+                        }
+                        return Err(refresh_err);
+                    }
+                };
+                self.connect_with_priority_inner(account, &fresh, priority, true)
+                    .await
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// The server's identity for connection limits: its first resolved
@@ -961,6 +1019,31 @@ impl AppState {
         account: &Account,
         attempt: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
+        self.smtp_attempt_inner(account, None, true, attempt).await
+    }
+
+    /// Like [`smtp_attempt`](Self::smtp_attempt), but when `pause_on_auth` is
+    /// `false` (first attempt with a cached OAuth bearer token), an auth
+    /// rejection evicts the matching stale token without pausing the account so
+    /// the caller can transparently refresh and retry once.
+    pub async fn smtp_attempt_with_pause<T>(
+        &self,
+        account: &Account,
+        credential: &Credential,
+        pause_on_auth: bool,
+        attempt: impl std::future::Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
+        self.smtp_attempt_inner(account, Some(credential), pause_on_auth, attempt)
+            .await
+    }
+
+    async fn smtp_attempt_inner<T>(
+        &self,
+        account: &Account,
+        credential: Option<&Credential>,
+        pause_on_auth: bool,
+        attempt: impl std::future::Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
         if let Some(retryable) = self.is_auth_paused_retryable(&account.id) {
             return Err(auth_paused_error(retryable));
         }
@@ -971,8 +1054,14 @@ impl AppState {
             Ok(_) => self.clear_auth_paused(&account.id),
             Err(e) if e.is_auth() => {
                 // A rejected access token must not be reused, as on the IMAP path.
-                self.tokens.lock().await.remove(&account.id);
-                self.mark_auth_paused_with(&account.id, e.is_auth_retryable());
+                if let Some(cred) = credential {
+                    self.evict_cached_token_if_matches(&account.id, cred).await;
+                } else {
+                    self.tokens.lock().await.remove(&account.id);
+                }
+                if pause_on_auth {
+                    self.mark_auth_paused_with(&account.id, e.is_auth_retryable());
+                }
             }
             Err(_) => {}
         }
@@ -1011,6 +1100,17 @@ impl AppState {
         account: &Account,
         credential: &Credential,
         priority: Priority,
+    ) -> AppResult<PermittedSession> {
+        self.connect_with_priority_inner(account, credential, priority, true)
+            .await
+    }
+
+    async fn connect_with_priority_inner(
+        &self,
+        account: &Account,
+        credential: &Credential,
+        priority: Priority,
+        pause_on_auth: bool,
     ) -> AppResult<PermittedSession> {
         if let Some(retryable) = self.is_auth_paused_retryable(&account.id) {
             return Err(auth_paused_error(retryable));
@@ -1090,8 +1190,13 @@ impl AppState {
             Err(err) => {
                 if err.is_auth() {
                     // A rejected access token must not be reused.
-                    self.tokens.lock().await.remove(&account.id);
-                    self.mark_auth_paused_with(&account.id, err.is_auth_retryable());
+                    if pause_on_auth {
+                        self.tokens.lock().await.remove(&account.id);
+                        self.mark_auth_paused_with(&account.id, err.is_auth_retryable());
+                    } else {
+                        self.evict_cached_token_if_matches(&account.id, credential)
+                            .await;
+                    }
                 }
                 Err(err)
             }
@@ -1836,10 +1941,7 @@ mod tests {
         g.auth = AuthMethod::GoogleOauth;
         state.add_account(g.clone(), "old-refresh").await.unwrap();
         state.mark_auth_paused("g1");
-        let stale = AccessToken {
-            token: "stale".into(),
-            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(600),
-        };
+        let stale = AccessToken::with_ttl("stale".into(), std::time::Duration::from_secs(600));
         state.cache_token("g1", stale).await;
 
         state
@@ -1873,10 +1975,7 @@ mod tests {
         let mut g = account("g1", "g@gmail.com");
         g.auth = AuthMethod::GoogleOauth;
         state.add_account(g.clone(), "refresh").await.unwrap();
-        let token = AccessToken {
-            token: "rejected".into(),
-            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(600),
-        };
+        let token = AccessToken::with_ttl("rejected".into(), std::time::Duration::from_secs(600));
         state.cache_token("g1", token).await;
 
         let result = state
@@ -1898,10 +1997,7 @@ mod tests {
             .add_account(account("a1", "ana@example.com"), "pw")
             .await
             .unwrap();
-        let token = AccessToken {
-            token: "tok".into(),
-            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(600),
-        };
+        let token = AccessToken::with_ttl("tok".into(), std::time::Duration::from_secs(600));
         state.cache_token("a1", token).await;
         let _ = state.slot("a1");
 
@@ -2192,10 +2288,10 @@ mod tests {
                     "tokens locked during the refresh"
                 );
                 tokio::task::yield_now().await;
-                Ok(AccessToken {
-                    token: "fresh".into(),
-                    expires_at: std::time::Instant::now() + Duration::from_secs(600),
-                })
+                Ok(AccessToken::with_ttl(
+                    "fresh".into(),
+                    Duration::from_secs(600),
+                ))
             }
         };
         let (a, b) = tokio::join!(state.bearer("a1", refresh), state.bearer("a1", refresh));
@@ -2724,6 +2820,105 @@ mod tests {
         assert!(
             !matches!(err, AppError::HostPaused { .. }),
             "2 accounts resolving to 127.0.0.1 must share cap 4, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bearer_with_origin_distinguishes_fresh_and_cached_tokens() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let (first, from_cache_first) = state
+            .bearer_with_origin("g1", || async {
+                Ok(AccessToken::with_ttl(
+                    "tok-1".into(),
+                    Duration::from_secs(600),
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!(first, "tok-1");
+        assert!(!from_cache_first);
+
+        let (second, from_cache_second) = state
+            .bearer_with_origin("g1", || async {
+                panic!("cached valid token must not trigger refresh");
+            })
+            .await
+            .unwrap();
+        assert_eq!(second, "tok-1");
+        assert!(from_cache_second);
+    }
+
+    #[tokio::test]
+    async fn evict_cached_token_if_matches_preserves_newer_concurrent_token() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        state
+            .cache_token(
+                "g1",
+                AccessToken::with_ttl("newer".into(), Duration::from_secs(600)),
+            )
+            .await;
+        // Stale bearer rejection must NOT wipe a fresher token cached meanwhile.
+        state
+            .evict_cached_token_if_matches("g1", &Credential::Bearer("stale".into()))
+            .await;
+        assert_eq!(
+            state
+                .tokens
+                .lock()
+                .await
+                .get("g1")
+                .map(|t| t.token.as_str()),
+            Some("newer")
+        );
+        // Matching bearer is evicted.
+        state
+            .evict_cached_token_if_matches("g1", &Credential::Bearer("newer".into()))
+            .await;
+        assert!(state.tokens.lock().await.get("g1").is_none());
+    }
+
+    #[tokio::test]
+    async fn smtp_attempt_with_pause_false_evicts_matching_stale_token_without_pausing() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let mut g = account("g1", "g@gmail.com");
+        g.auth = AuthMethod::GoogleOauth;
+        state.add_account(g.clone(), "refresh").await.unwrap();
+        state
+            .cache_token(
+                "g1",
+                AccessToken::with_ttl("stale".into(), Duration::from_secs(600)),
+            )
+            .await;
+
+        let stale = Credential::Bearer("stale".into());
+        let first = state
+            .smtp_attempt_with_pause(&g, &stale, false, async {
+                Err::<(), _>(AppError::Auth("535 expired token".into()))
+            })
+            .await;
+        assert!(matches!(first, Err(AppError::Auth(_))));
+        assert!(
+            !state.is_auth_paused("g1"),
+            "first rejected cached token must not pause before retry"
+        );
+        assert!(
+            state.tokens.lock().await.get("g1").is_none(),
+            "rejected cached token must be evicted"
+        );
+
+        let fresh = Credential::Bearer("fresh".into());
+        let second = state
+            .smtp_attempt_with_pause(&g, &fresh, true, async {
+                Err::<(), _>(AppError::Auth("535 still rejected".into()))
+            })
+            .await;
+        assert!(matches!(second, Err(AppError::Auth(_))));
+        assert!(
+            state.is_auth_paused("g1"),
+            "rejected fresh token must pause the account"
         );
     }
 }
