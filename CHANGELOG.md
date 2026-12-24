@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Account display name in action error toasts:** failed delete, spam, move, folder-load, and missing special-folder toasts now show the account's display name (or email address if unnamed) instead of its internal UUID.
+
 ## [1.7.1] - 2026-12-23
 
 ### Added
