@@ -30,7 +30,7 @@
     'alt.hero': `Ventana principal de Mindy: la barra lateral muestra Todas las bandejas y dos cuentas, la lista muestra correos de ambas y el lector a la derecha muestra un correo abierto con las imágenes bloqueadas.`,
     'cap.hero': `Datos de ejemplo.`,
     'tour.h2': `Mira Mindy en acción`,
-    'tour.lede': `Todas tus cuentas, reglas, firmas y deshacer envío en menos de un minuto.`,
+    'tour.lede': `Todas tus cuentas, reglas, firmas, deshacer envío y temas en un recorrido corto.`,
     'dl.win': `Descargar gratis para Windows`,
     'dl.mac': `Descargar gratis para Mac`,
     'dl.linux': `Descargar gratis para Linux`,
