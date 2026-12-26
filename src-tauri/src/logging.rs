@@ -99,6 +99,7 @@ impl Stage {
 pub enum HostEvent {
     NoAnswer,
     Refused,
+    Busy,
     BudgetPaused,
 }
 
@@ -107,6 +108,7 @@ impl HostEvent {
         match self {
             HostEvent::NoAnswer => "no_answer",
             HostEvent::Refused => "refused",
+            HostEvent::Busy => "busy",
             HostEvent::BudgetPaused => "budget_paused",
         }
     }
@@ -115,6 +117,7 @@ impl HostEvent {
         match self {
             HostEvent::NoAnswer => "pausing connections to host",
             HostEvent::Refused => "connection refused; pausing connections to host",
+            HostEvent::Busy => "server busy; pausing connections to host",
             HostEvent::BudgetPaused => "connection budget used up; pausing connections to host",
         }
     }
@@ -472,14 +475,30 @@ mod tests {
 
     #[test]
     fn host_events_log_closed_set_without_hostnames() {
-        for (event, code) in [
-            (HostEvent::NoAnswer, "no_answer"),
-            (HostEvent::Refused, "refused"),
-            (HostEvent::BudgetPaused, "budget_paused"),
+        for (event, code, reason) in [
+            (
+                HostEvent::NoAnswer,
+                "no_answer",
+                "pausing connections to host",
+            ),
+            (
+                HostEvent::Refused,
+                "refused",
+                "connection refused; pausing connections to host",
+            ),
+            (
+                HostEvent::Busy,
+                "busy",
+                "server busy; pausing connections to host",
+            ),
+            (
+                HostEvent::BudgetPaused,
+                "budget_paused",
+                "connection budget used up; pausing connections to host",
+            ),
         ] {
             let line = format_line("T", "-", Stage::Host, Outcome::Host(event));
-            assert!(line.starts_with("T [-] host: "), "{line}");
-            assert!(line.contains(code), "{line}");
+            assert_eq!(line, format!("T [-] host: {code}: {reason}\n"));
         }
     }
 }
