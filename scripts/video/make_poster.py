@@ -16,11 +16,11 @@ FONT_REG = "/usr/share/fonts/cantarell/Cantarell-Regular.otf"
 
 COPY = {
     "en": {
-        "eyebrow": "MINDY  ·  56s LIVE DEMO",
+        "eyebrow": "MINDY  ·  1:18 LIVE DEMO",
         "lines": ["All your email.", "Fast and simple.", "See it live."],
         "pills": ["Unified inbox", "Rules & signatures", "Move across accounts", "5s Undo Send"],
         "cta": "Watch the demo",
-        "dur": "0:56",
+        "dur": "1:18",
         "badge_top": "Undo send in 5 seconds",
         "badge_bot_title": "Move across accounts",
         "badge_bot_sub": "Ada → Grace  ·  1 click",
@@ -28,11 +28,11 @@ COPY = {
         "ui_shot_sub": "reply-en-dark.png",
     },
     "es": {
-        "eyebrow": "MINDY  ·  DEMO EN VIVO 56 s",
+        "eyebrow": "MINDY  ·  DEMO EN VIVO · 1:18",
         "lines": ["Todo tu correo.", "Simple y rápido.", "Míralo en vivo."],
         "pills": ["Bandeja unificada", "Reglas y firmas", "Mover entre cuentas", "Deshacer envío"],
         "cta": "Ver la demo",
-        "dur": "0:56",
+        "dur": "1:18",
         "badge_top": "Deshacer envío en 5 s",
         "badge_bot_title": "Mover entre cuentas",
         "badge_bot_sub": "Ada → Grace  ·  1 clic",

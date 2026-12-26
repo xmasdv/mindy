@@ -21,10 +21,11 @@
     'nav.privacy': `Privacidad`,
     'nav.faq': `Preguntas`,
     'nav.download': `Descargar`,
+    'nav.menu': `Menú`,
     'lang.label': `Idioma`,
     'theme.toDark': `Cambiar a modo oscuro`,
     'theme.toLight': `Cambiar a modo claro`,
-    'hero.h1': `Todos tus correos en un solo lugar. Mindy.`,
+    'hero.h1': `Todos tus correos en una sola ventana.`,
     'hero.lede': `Mindy reúne Gmail, Outlook, iCloud, Yahoo y el correo de tu negocio en tu computadora. Gratis y sin anuncios.`,
     'hero.watch': `Ver la demo`,
     'alt.hero': `Ventana principal de Mindy: la barra lateral muestra Todas las bandejas y dos cuentas, la lista muestra correos de ambas y el lector a la derecha muestra un correo abierto con las imágenes bloqueadas.`,
@@ -40,6 +41,7 @@
     'hero.video.aria': `Video de recorrido por Mindy`,
     'hero.video.fallback': `Tu navegador no puede reproducir este video. Puedes <a href="video/mindy-tour.mp4">descargar el video</a> directamente.`,
     'phone.note': `Mindy es para tu computadora (Windows, Mac y Linux). Todavía no hay app para celular.`,
+    'phone.features': `Ver qué hace Mindy`,
     'share.btn': `Compartir el link`,
     'share.ok': `Link copiado`,
     'share.fail': `Copia esta dirección:`,
@@ -58,10 +60,11 @@
     'priv.3': `<strong>Sin rastreo.</strong> No recolectamos ni analizamos tu actividad. Las imágenes quedan bloqueadas hasta que tú las permitas, y los rastreadores detectados se bloquean siempre.`,
     'priv.link': `Lee la política de privacidad`,
     'mist.h2': `Mindy te protege de los errores`,
-    'mist.1': `<strong>Deshacer envío.</strong> Cancela un correo durante 5 segundos después de pulsar Enviar.`,
-    'mist.2': `<strong>Deshacer un movimiento o una eliminación.</strong> Pulsa {undo} para recuperarlo.`,
+    'mist.1': `<strong>Deshacer envío.</strong> Cancela un correo durante 5 segundos después de presionar Enviar.`,
+    'mist.2': `<strong>Deshacer un movimiento o una eliminación.</strong> Presiona {undo} para recuperarlo.`,
     'mist.3': `<strong>Avisos.</strong> Mindy te avisa de remitentes falsos y enlaces sospechosos.`,
     'alt.reply': `La caja de respuesta de Mindy abierta debajo del mensaje que lees, encima del mensaje original.`,
+    'alt.mistakes': `Barra de Deshacer envío de 5 segundos en la parte inferior de Mindy para recuperar un correo antes de que salga.`,
     'faq.h2': `Preguntas`,
     'q.free': `¿Es gratis? ¿Por qué?`,
     'a.free': `Sí, y lo va a seguir siendo. Mindy es un proyecto de código abierto, hecho para aportar a la comunidad open source. Sin anuncios, y no vive de tus datos.`,
@@ -87,8 +90,8 @@
     'foot.help': `Ayuda: soporte@mindy.email`,
     'foot.privacy': `Política de privacidad`,
     'foot.source': `Código fuente`,
-    'dlp.title': `Descargar Mindy`,
-    'dlp.desc': `Descarga Mindy para Windows, Mac o Linux. Gratis y de código abierto.`,
+    'dlp.title': `Descargar Mindy — Cliente de correo gratuito para Windows, Mac y Linux`,
+    'dlp.desc': `Descarga Mindy gratis para Windows, Mac o Linux. Cliente de correo de código abierto para Gmail, Outlook, iCloud, Yahoo e IMAP, sin anuncios ni rastreo.`,
     'dlp.h1': `Descargar Mindy`,
     'dlp.lede': `Gratis y de código abierto. Versión <span data-version-text>1.7.1</span>.`,
     'dlp.cards': `Descargas`,
@@ -105,6 +108,8 @@
     'card.lin.appimage': `AppImage (cualquier distribución)`,
     'card.lin.deb': `.deb (Ubuntu, Debian)`,
     'card.lin.note': `Necesita WebKitGTK 4.1 y un servicio de llavero como GNOME Keyring o KWallet. El AppImage también necesita FUSE 2 (libfuse2).`,
+    'dl.warn.q': `¿Windows o Mac muestra un aviso de seguridad?`,
+    'dl.warn.a': `Mindy es gratuito y de código abierto, y sus instaladores todavía no tienen firma comercial. En Windows SmartScreen, haz clic en <strong>Más información</strong> → <strong>Ejecutar de todas formas</strong>. En Mac, abre <strong>Ajustes del Sistema → Privacidad y seguridad</strong> y haz clic en <strong>Abrir de todos modos</strong>.`,
     'whats.h2': `Novedades de la versión 1.7`,
     'whats.1': `Nuevo ícono turquesa en la app, barra de tareas, bandeja y notificaciones de Windows, menús verticales ⋮ más claros y botones más grandes de estrella y eliminar en cada correo.`,
     'whats.2': `Editor de firmas visual o en HTML para insertar o reemplazar imágenes desde tu disco, clic en toda la tarjeta para editar y selector siempre visible en Mensaje nuevo.`,
@@ -112,7 +117,7 @@
     'whats.4': `Las conversaciones ahora se mantienen sincronizadas con tu servidor, muestran destinatarios en Enviados y Borradores y funcionan con el filtro de adjuntos.`,
     'whats.all': `Todos los cambios`,
     'os.h2': `Código abierto`,
-    'os.text': `El código de Mindy es público. Cualquiera puede leerlo, revisarlo y mejorarlo.`,
+    'os.text': `Mindy se publica bajo licencia MIT. Su código es público para que cualquiera pueda leerlo, revisarlo y mejorarlo.`,
     'os.btn': `Ver el código en GitHub`,
     'os.versions': `Todas las versiones`,
     'pp.title': `Mindy — Política de privacidad`,
@@ -208,7 +213,7 @@
     'ft.b2.c2.p': `Responde, reenvía, destaca, marca como no leído, mueve a cualquier carpeta o cuenta, exporta o elimina directo desde la lista. Al pasar el cursor también aparecen botones rápidos y cómodos para destacar o eliminar.`,
     'ft.b2.c3.alt': `Barra de aviso en la parte inferior de Mindy con el botón Deshacer después de mover o eliminar un mensaje.`,
     'ft.b2.c3.h3': `Deshaz cualquier movimiento o eliminación`,
-    'ft.b2.c3.p': `¿Moviste o borraste el correo equivocado? Pulsa Deshacer en el aviso o presiona {undo} para recuperarlo al instante.`,
+    'ft.b2.c3.p': `¿Moviste o borraste el correo equivocado? Haz clic en Deshacer en el aviso o presiona {undo} para recuperarlo al instante.`,
     'ft.b8.h2': `Reglas, firmas personalizadas y mover entre cuentas en Mindy`,
     'ft.b8.lede': `Automatiza cómo se ordena tu correo entrante, personaliza tus firmas por cuenta y mueve mensajes entre cuentas.`,
     'ft.b8.c1.alt': `Configuración de Mindy mostrando el formulario para crear una regla nueva con nombre, condiciones y acciones.`,
@@ -227,7 +232,7 @@
     'ft.b3.c1.p': `Sigue todas las respuestas en un solo hilo ordenado, o abre cualquier mensaje en su propia ventana para leerlo aparte.`,
     'ft.b3.c2.alt': `Barra de herramientas adaptable con menú de opciones adicionales mostrando Imprimir, Guardar como PDF y Exportar.`,
     'ft.b3.c2.h3': `Barra adaptable, imprimir y guardar`,
-    'ft.b3.c2.p': `Los botones se adaptan a tu ventana y se agrupan en ⋮ si hay poco espacio. Pulsa {print} para imprimir o guardar como PDF, exporta en .eml o abre enlaces mailto: y archivos .eml directo en Mindy.`,
+    'ft.b3.c2.p': `Los botones se adaptan a tu ventana y se agrupan en ⋮ si hay poco espacio. Presiona {print} para imprimir o guardar como PDF, exporta en .eml o abre enlaces mailto: y archivos .eml directo en Mindy.`,
     'ft.b4.h2': `Escribe y responde sin miedo`,
     'ft.b4.lede': `Responde justo debajo del mensaje que lees, con una red de seguridad por si cambias de opinión.`,
     'ft.b4.c1.alt': `Editor de respuesta integrado debajo del mensaje leído, con selector de identidad de remitente y firma.`,
@@ -235,7 +240,7 @@
     'ft.b4.c1.p': `Lee el mensaje original mientras escribes. Elige desde qué dirección o alias enviar y agrega tu firma automáticamente.`,
     'ft.b4.c2.alt': `Aviso de envío con botón para deshacer el envío durante 5 segundos.`,
     'ft.b4.c2.h3': `5 segundos para deshacer el envío`,
-    'ft.b4.c2.p': `¿Viste un error o olvidaste adjuntar un archivo justo al pulsar Enviar? Tienes 5 segundos para cancelar y seguir editando.`,
+    'ft.b4.c2.p': `¿Viste un error o olvidaste adjuntar un archivo justo al presionar Enviar? Tienes 5 segundos para cancelar y seguir editando.`,
     'ft.b5.h2': `Encuentra todo y a todos`,
     'ft.b5.lede': `Busca en todas tus cuentas a la vez y guarda una libreta de contactos privada en tu computadora.`,
     'ft.b5.c1.alt': `Barra de búsqueda global mostrando correos coincidentes de varias cuentas en una sola lista.`,
@@ -343,11 +348,11 @@
     [].forEach.call(document.querySelectorAll('[data-shot]'), function (pic) {
       var base = assetPrefix + 'shots/' + pic.getAttribute('data-shot') + '-' + lang + '-';
       var img = pic.querySelector('img');
-      if (img) img.setAttribute('src', base + (mode === 'dark' ? 'dark.png' : 'light.png'));
+      if (img) img.setAttribute('src', base + (mode === 'dark' ? 'dark.webp' : 'light.webp'));
     });
     [].forEach.call(document.querySelectorAll('video[data-poster]'), function (vid) {
       var posterBase = vid.getAttribute('data-poster').replace(/^\/+/, '');
-      vid.setAttribute('poster', assetPrefix + posterBase + '-' + lang + '.png');
+      vid.setAttribute('poster', assetPrefix + posterBase + '-' + lang + '.webp');
     });
   }
 
@@ -406,7 +411,10 @@
 
   function hrefFor(asset) {
     var a = document.querySelector('a[data-asset="' + asset + '"]');
-    return a ? a.getAttribute('href') : null;
+    if (a) return a.getAttribute('href');
+    var v = body.getAttribute('data-version');
+    if (v && SUFFIX[asset]) return ORIGIN + 'v' + v + '/Mindy_' + v + SUFFIX[asset];
+    return null;
   }
 
   function showOs(os) {
@@ -550,7 +558,7 @@
     });
   });
 
-  if (document.querySelector('[data-asset]')) {
+  if (document.querySelector('[data-asset], .dl-primary')) {
     if (isPhone()) {
       setPhoneMode();
     } else {

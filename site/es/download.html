@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="dlp.title">Descargar Mindy</title>
+<title data-i18n="dlp.title">Descargar Mindy — Cliente de correo gratuito para Windows, Mac y Linux</title>
 <link rel="icon" type="image/png" href="/mindy-icon.png">
-<meta name="description" content="Descarga Mindy para Windows, Mac o Linux. Gratis y de código abierto." data-i18n-content="dlp.desc">
+<meta name="description" content="Descarga Mindy gratis para Windows, Mac o Linux. Cliente de correo de código abierto para Gmail, Outlook, iCloud, Yahoo e IMAP, sin anuncios ni rastreo." data-i18n-content="dlp.desc">
 <link rel="canonical" href="https://mindy.email/es/download">
 <link rel="alternate" hreflang="en" href="https://mindy.email/download">
 <link rel="alternate" hreflang="es" href="https://mindy.email/es/download">
@@ -14,16 +14,16 @@
 <meta property="og:site_name" content="Mindy">
 <meta property="og:locale" content="es_419">
 <meta property="og:locale:alternate" content="en_US">
-<meta property="og:title" content="Descargar Mindy" data-i18n-content="dlp.title">
-<meta property="og:description" content="Descarga Mindy para Windows, Mac o Linux. Gratis y de código abierto." data-i18n-content="dlp.desc">
+<meta property="og:title" content="Descargar Mindy — Cliente de correo gratuito para Windows, Mac y Linux" data-i18n-content="dlp.title">
+<meta property="og:description" content="Descarga Mindy gratis para Windows, Mac o Linux. Cliente de correo de código abierto para Gmail, Outlook, iCloud, Yahoo e IMAP, sin anuncios ni rastreo." data-i18n-content="dlp.desc">
 <meta property="og:url" content="https://mindy.email/es/download">
 <meta property="og:image" content="https://mindy.email/video/mindy-tour-poster-es.png">
 <meta property="og:image:width" content="1920">
 <meta property="og:image:height" content="1080">
 <meta property="og:image:alt" content="Descarga Mindy para Windows, Mac o Linux">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Descargar Mindy" data-i18n-content="dlp.title">
-<meta name="twitter:description" content="Descarga Mindy para Windows, Mac o Linux. Gratis y de código abierto." data-i18n-content="dlp.desc">
+<meta name="twitter:title" content="Descargar Mindy — Cliente de correo gratuito para Windows, Mac y Linux" data-i18n-content="dlp.title">
+<meta name="twitter:description" content="Descarga Mindy gratis para Windows, Mac o Linux. Cliente de correo de código abierto para Gmail, Outlook, iCloud, Yahoo e IMAP, sin anuncios ni rastreo." data-i18n-content="dlp.desc">
 <meta name="twitter:image" content="https://mindy.email/video/mindy-tour-poster-es.png">
 <link rel="stylesheet" href="/style.css">
 <script src="/theme.js"></script>
@@ -34,14 +34,14 @@
     {
       "@type": "SoftwareApplication",
       "name": "Mindy",
-      "description": "Descarga Mindy para Windows, Mac o Linux. Gratis y de código abierto.",
+      "description": "Descarga Mindy gratis para Windows, Mac o Linux. Cliente de correo de código abierto para Gmail, Outlook, iCloud, Yahoo e IMAP, sin anuncios ni rastreo.",
       "applicationCategory": "CommunicationApplication",
       "applicationSubCategory": "Cliente de correo",
       "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
       "softwareVersion": "1.7.1",
       "url": "https://mindy.email/es/download",
       "downloadUrl": "https://mindy.email/es/download",
-      "screenshot": "https://mindy.email/shots/inbox-es-light.png",
+      "screenshot": "https://mindy.email/shots/inbox-es-light.webp",
       "image": "https://mindy.email/video/mindy-tour-poster-es.png",
       "license": "https://github.com/xmasdv/mindy",
       "sameAs": [
@@ -102,6 +102,18 @@
       <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
       <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
     </button>
+    <details class="mob-nav">
+      <summary aria-label="Menú" data-i18n-aria-label="nav.menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav class="mob-menu" aria-label="Secciones de la página" data-i18n-aria-label="nav.label">
+        <a href="/es/" data-i18n="pp.nav.home">Inicio</a>
+        <a href="/es/features" data-i18n="nav.features">Funciones</a>
+        <a href="/es/download" aria-current="page" data-i18n="nav.download">Descargar</a>
+        <a href="/es/privacy" data-i18n="nav.privacy">Privacidad</a>
+        <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Código fuente</a>
+      </nav>
+    </details>
   </div>
 </header>
 
@@ -153,13 +165,22 @@
       </article>
 
     </div>
+    <div class="wrap">
+      <details class="os-help">
+        <summary data-i18n="dl.warn.q">¿Windows o Mac muestra un aviso de seguridad?</summary>
+        <p data-i18n="dl.warn.a">Mindy es gratuito y de código abierto, y sus instaladores todavía no tienen firma comercial. En Windows SmartScreen, haz clic en <strong>Más información</strong> → <strong>Ejecutar de todas formas</strong>. En Mac, abre <strong>Ajustes del Sistema → Privacidad y seguridad</strong> y haz clic en <strong>Abrir de todos modos</strong>.</p>
+      </details>
+    </div>
   </section>
 
   <!-- Phones and tablets: no installer, a share link instead -->
   <section class="phone-block phone">
     <div class="wrap">
       <p class="phone-note" data-i18n="phone.note">Mindy es para tu computadora (Windows, Mac y Linux). Todavía no hay app para celular.</p>
-      <button type="button" class="btn primary lg" id="share" data-i18n="share.btn">Compartir el link</button>
+      <div class="btn-row">
+        <button type="button" class="btn primary lg" id="share" data-i18n="share.btn">Compartir el link</button>
+        <a class="btn lg" href="/es/features" data-i18n="phone.features">Ver qué hace Mindy</a>
+      </div>
       <p class="share-status" role="status">
         <span data-i18n="share.ok" id="share-ok" hidden>Link copiado</span>
         <span data-i18n="share.fail" id="share-fail" hidden>Copia esta dirección:</span>
@@ -186,7 +207,7 @@
   <section class="inverse open-source">
     <div class="wrap narrow">
       <h2 data-i18n="os.h2">Código abierto</h2>
-      <p class="lede" data-i18n="os.text">El código de Mindy es público. Cualquiera puede leerlo, revisarlo y mejorarlo.</p>
+      <p class="lede" data-i18n="os.text">Mindy se publica bajo licencia MIT. Su código es público para que cualquiera pueda leerlo, revisarlo y mejorarlo.</p>
       <div class="btn-row">
         <a class="btn primary lg" href="https://github.com/xmasdv/mindy" data-i18n="os.btn">Ver el código en GitHub</a>
       </div>
