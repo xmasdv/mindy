@@ -473,16 +473,54 @@ fn com_save(path: &Path, source: &str) -> ComResult {
     }
 }
 
+/// Fallback URL for `IAttachmentExecute::SetSource` when no web download URL
+/// applies (email attachments and `.eml` exports). Maps cleanly to the Windows
+/// Internet zone (`ZoneId=3`) instead of failing `MapUrlToZone` with
+/// `INET_E_SECURITY_PROBLEM` on bare strings like `"mail"`.
+#[cfg(any(windows, test))]
+const DEFAULT_SOURCE_URL: &str = "about:internet";
+
+/// Upper bound matching Windows `INTERNET_MAX_URL_LENGTH` for `SetSource`.
+#[cfg(any(windows, test))]
+const MAX_SOURCE_URL_LEN: usize = 2048;
+
+/// Normalizes an optional source hint into a URL accepted by Windows
+/// `IAttachmentExecute::SetSource`. Only `http://`, `https://`, and
+/// `about:internet` pass through; everything else (including `"mail"`,
+/// `file://`, empty, whitespace/control, or oversized values) falls back to
+/// `"about:internet"` so Windows applies standard Internet-zone Mark-of-the-Web.
+#[cfg(any(windows, test))]
+fn normalize_source_url(source_hint: Option<&str>) -> &str {
+    let Some(raw) = source_hint.map(str::trim) else {
+        return DEFAULT_SOURCE_URL;
+    };
+    if raw.is_empty()
+        || raw.len() > MAX_SOURCE_URL_LEN
+        || raw.bytes().any(|b| b <= 0x20 || b == 0x7f)
+    {
+        return DEFAULT_SOURCE_URL;
+    }
+    if raw.eq_ignore_ascii_case(DEFAULT_SOURCE_URL) {
+        return DEFAULT_SOURCE_URL;
+    }
+    let bytes = raw.as_bytes();
+    let is_http = bytes.len() > 7 && bytes[..7].eq_ignore_ascii_case(b"http://");
+    let is_https = bytes.len() > 8 && bytes[..8].eq_ignore_ascii_case(b"https://");
+    if is_http || is_https {
+        raw
+    } else {
+        DEFAULT_SOURCE_URL
+    }
+}
+
 /// Hand a saved file to the Windows Attachment Manager (zone policy,
-/// Mark-of-the-Web, antivirus). `source_hint` describes the origin (default
-/// `"mail"`). Falls back to [`write_mark_of_the_web`] when the service is
-/// unavailable. Does not delete a blocked file; the caller decides.
+/// Mark-of-the-Web, antivirus). `source_hint` is normalized to a valid URL
+/// (defaulting to `"about:internet"` so Windows maps it to the Internet zone).
+/// Falls back to [`write_mark_of_the_web`] when the service is unavailable.
+/// Does not delete a blocked file; the caller decides.
 #[cfg(windows)]
 pub fn scan_and_mark(path: &Path, source_hint: Option<&str>) -> Result<ScanOutcome, String> {
-    let source = source_hint
-        .filter(|s| !s.is_empty())
-        .unwrap_or("mail")
-        .to_string();
+    let source = normalize_source_url(source_hint).to_string();
     let owned = path.to_path_buf();
     // Dedicated thread: COM apartment state never leaks into the caller's thread.
     let handle = std::thread::Builder::new()
@@ -1035,6 +1073,36 @@ mod tests {
         assert_eq!(mark_of_the_web_content(), "[ZoneTransfer]\r\nZoneId=3\r\n");
     }
 
+    #[test]
+    fn normalize_source_url_falls_back_to_about_internet_for_non_web_hints() {
+        assert_eq!(normalize_source_url(None), "about:internet");
+        assert_eq!(normalize_source_url(Some("")), "about:internet");
+        assert_eq!(normalize_source_url(Some("   ")), "about:internet");
+        assert_eq!(normalize_source_url(Some("mail")), "about:internet");
+        assert_eq!(
+            normalize_source_url(Some("ABOUT:INTERNET")),
+            "about:internet"
+        );
+        assert_eq!(
+            normalize_source_url(Some("file:///C:/Users/a/test.eml")),
+            "about:internet"
+        );
+        assert_eq!(
+            normalize_source_url(Some("https://example.com/file.pdf")),
+            "https://example.com/file.pdf"
+        );
+        assert_eq!(
+            normalize_source_url(Some("  http://example.com/a  ")),
+            "http://example.com/a"
+        );
+        assert_eq!(
+            normalize_source_url(Some("https://example.com/has space")),
+            "about:internet"
+        );
+        let huge = format!("https://example.com/{}", "a".repeat(MAX_SOURCE_URL_LEN));
+        assert_eq!(normalize_source_url(Some(&huge)), "about:internet");
+    }
+
     #[cfg(windows)]
     #[test]
     fn motw_writes_zone_identifier_stream() {
@@ -1047,6 +1115,46 @@ mod tests {
         let got = std::fs::read_to_string(std::path::PathBuf::from(stream)).unwrap();
         let _ = std::fs::remove_file(&p);
         assert_eq!(got, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn scan_and_mark_accepts_eml_and_pdf_with_internet_zone() {
+        let dir =
+            std::env::temp_dir().join(format!("mindy-scan-and-mark-win-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cases: &[(&str, &[u8])] = &[
+            (
+                "message.eml",
+                b"From: sender@example.com\r\nTo: user@example.com\r\nSubject: Hello\r\n\r\nPlain text body.\r\n",
+            ),
+            ("report.pdf", b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"),
+        ];
+        for (name, payload) in cases {
+            let path = dir.join(name);
+            std::fs::write(&path, payload).unwrap();
+            let outcome = scan_and_mark(&path, Some("mail")).unwrap();
+            assert_eq!(
+                outcome,
+                ScanOutcome::Clean,
+                "{name} must not be blocked by Windows Attachment Manager policy"
+            );
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                *payload,
+                "{name} bytes must stay intact"
+            );
+            let mut stream = path.as_os_str().to_os_string();
+            stream.push(":Zone.Identifier");
+            let zone = std::fs::read_to_string(std::path::PathBuf::from(stream))
+                .expect("Zone.Identifier stream must be written");
+            assert!(
+                zone.contains("ZoneId=3"),
+                "{name} must be marked as Internet zone (ZoneId=3), got: {zone:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(not(windows))]
