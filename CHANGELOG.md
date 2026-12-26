@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Shared-hosting reconnects after sleep/hibernation and `UNAVAILABLE` responses:** staggered per-account watcher wake-ups (`0–6 s`) after resume, scaled the shared-host 60-second burst budget (`max(8, 3×N)` up to 20) for multi-account hosts, and added polite host-level backoff when an IMAP server answers `UNAVAILABLE` / busy so accounts sharing an IP pause together instead of hammering login.
 - **OAuth access tokens now recover automatically after hibernation:** cached Google and Microsoft access tokens check both monotonic and wall-clock expiry so tokens invalidated during sleep/hibernation refresh immediately, and a rejected cached OAuth token transparently refreshes and retries once (for both IMAP and SMTP) before pausing the account.
 - **Account display name in action error toasts:** failed delete, spam, move, folder-load, and missing special-folder toasts now show the account's display name (or email address if unnamed) instead of its internal UUID.
 

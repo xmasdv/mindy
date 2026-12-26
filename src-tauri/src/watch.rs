@@ -110,6 +110,18 @@ pub fn pause_delay_for(account_id: &str, wait: Duration) -> Duration {
     pause_delay(wait) + Duration::from_millis(extra_ms)
 }
 
+/// Upper bound of the per-account wake stagger after sleep/hibernation so
+/// accounts on a shared host do not all reconnect at the exact same millisecond.
+pub const WAKE_STAGGER_MAX: Duration = Duration::from_secs(6);
+
+/// Deterministic per-account wake stagger in `[0, max)`.
+pub fn wake_delay_for(account_id: &str, max: Duration) -> Duration {
+    if max.is_zero() {
+        return Duration::ZERO;
+    }
+    max.mul_f64(account_jitter_unit(account_id, 4))
+}
+
 /// The UIDs above `last_seen`, ascending and without repeats. A UID FETCH of
 /// `n:*` always returns the newest message even when it is older than `n`,
 /// so the result must be filtered.
@@ -153,12 +165,14 @@ struct Timing {
     op: Duration,
     idle: Duration,
     done: Duration,
+    wake_max: Duration,
 }
 
 const TIMING: Timing = Timing {
     op: OP_TIMEOUT,
     idle: IDLE_REISSUE,
     done: DONE_TIMEOUT,
+    wake_max: WAKE_STAGGER_MAX,
 };
 
 /// Fails with a connection error when `fut` does not finish within `limit`,
@@ -628,15 +642,30 @@ enum Flow {
     PollOnCommandSession,
 }
 
+/// Waits a bounded per-account wake stagger; returns `false` if cancelled meanwhile.
+async fn wait_wake_stagger(delay: Duration, cancel: &mut watch::Receiver<bool>) -> bool {
+    if *cancel.borrow() {
+        return false;
+    }
+    if delay.is_zero() {
+        return true;
+    }
+    tokio::select! {
+        _ = tokio::time::sleep(delay) => true,
+        _ = cancel.changed() => false,
+    }
+}
+
 /// Waits until the next interval check is due. `false` means cancelled.
 async fn wait_for_next_check(
     every: Duration,
+    wake_stagger: Duration,
     cancel: &mut watch::Receiver<bool>,
     wake: &mut watch::Receiver<u64>,
 ) -> bool {
     tokio::select! {
         _ = tokio::time::sleep(every) => true,
-        _ = woken(wake) => true,
+        _ = woken(wake) => wait_wake_stagger(wake_stagger, cancel).await,
         _ = cancel.changed() => false,
     }
 }
@@ -880,7 +909,8 @@ async fn run(
                 poll_on_command_session = true;
                 attempt = 0;
                 emit_status(&app, &account.id, WatchState::Connected);
-                if !wait_for_next_check(POLL_INTERVAL, &mut cancel, &mut wake).await {
+                let stagger = wake_delay_for(&account.id, WAKE_STAGGER_MAX);
+                if !wait_for_next_check(POLL_INTERVAL, stagger, &mut cancel, &mut wake).await {
                     return;
                 }
                 continue;
@@ -888,8 +918,14 @@ async fn run(
             Ok(Flow::Checked) => {
                 attempt = 0;
                 emit_status(&app, &account.id, WatchState::Connected);
-                if !wait_for_next_check(every.unwrap_or(POLL_INTERVAL), &mut cancel, &mut wake)
-                    .await
+                let stagger = wake_delay_for(&account.id, WAKE_STAGGER_MAX);
+                if !wait_for_next_check(
+                    every.unwrap_or(POLL_INTERVAL),
+                    stagger,
+                    &mut cancel,
+                    &mut wake,
+                )
+                .await
                 {
                     return;
                 }
@@ -1206,8 +1242,14 @@ where
                 return Ok(Flow::Stop);
             }
             Woken::CheckNow => {
-                // Resume or network change: the connection may be dead.
-                // Do not wait the full limit to find out.
+                // Resume or network change: stagger across accounts on shared
+                // hosts before probing, then fail fast if the link died.
+                if !wait_wake_stagger(wake_delay_for(account_id, timing.wake_max), cancel).await {
+                    if let Ok(Ok(mut s)) = tokio::time::timeout(timing.done, handle.done()).await {
+                        let _ = tokio::time::timeout(timing.done, s.logout()).await;
+                    }
+                    return Ok(Flow::Stop);
+                }
                 match tokio::time::timeout(timing.done, handle.done()).await {
                     Ok(Ok(s)) => session = s,
                     _ => {
@@ -1303,6 +1345,7 @@ mod tests {
         op: Duration::from_millis(300),
         idle: Duration::from_millis(100),
         done: Duration::from_millis(300),
+        wake_max: Duration::ZERO,
     };
 
     /// A scripted IMAP server. `fetches` holds the UIDs each successive
@@ -2139,20 +2182,51 @@ mod tests {
         let (stop, mut cancel) = watch::channel(false);
         let (wake_tx, mut wake) = watch::channel(0u64);
         let started = Instant::now();
-        assert!(wait_for_next_check(SECS(180), &mut cancel, &mut wake).await);
+        assert!(wait_for_next_check(SECS(180), Duration::ZERO, &mut cancel, &mut wake).await);
         assert_eq!(started.elapsed(), SECS(180));
 
         bump(&wake_tx);
         let before = Instant::now();
-        assert!(wait_for_next_check(SECS(180), &mut cancel, &mut wake).await);
+        assert!(wait_for_next_check(SECS(180), Duration::ZERO, &mut cancel, &mut wake).await);
         assert_eq!(
             before.elapsed(),
             Duration::ZERO,
-            "a check request does not wait"
+            "a check request does not wait when stagger is zero"
         );
 
+        // With non-zero wake stagger, wake-up waits the stagger duration and stays cancellable.
+        bump(&wake_tx);
+        let before_stagger = Instant::now();
+        assert!(wait_for_next_check(SECS(180), SECS(4), &mut cancel, &mut wake).await);
+        assert_eq!(before_stagger.elapsed(), SECS(4));
+
         stop.send(true).unwrap();
-        assert!(!wait_for_next_check(SECS(180), &mut cancel, &mut wake).await);
+        assert!(!wait_for_next_check(SECS(180), SECS(4), &mut cancel, &mut wake).await);
+    }
+
+    #[test]
+    fn wake_delay_for_is_deterministic_bounded_and_spreads_accounts() {
+        assert_eq!(wake_delay_for("acc-1", Duration::ZERO), Duration::ZERO);
+        let d1 = wake_delay_for("acc-1", WAKE_STAGGER_MAX);
+        let d1_again = wake_delay_for("acc-1", WAKE_STAGGER_MAX);
+        let d2 = wake_delay_for("acc-2", WAKE_STAGGER_MAX);
+        assert_eq!(d1, d1_again);
+        assert!(d1 < WAKE_STAGGER_MAX);
+        assert!(d2 < WAKE_STAGGER_MAX);
+        assert_ne!(d1, d2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wake_stagger_cancels_immediately_without_waiting() {
+        let (stop, mut cancel) = watch::channel(false);
+        let handle = tokio::spawn(async move {
+            tokio::time::sleep(SECS(1)).await;
+            let _ = stop.send(true);
+        });
+        let started = Instant::now();
+        assert!(!wait_wake_stagger(SECS(10), &mut cancel).await);
+        assert_eq!(started.elapsed(), SECS(1));
+        handle.await.unwrap();
     }
 
     #[test]
