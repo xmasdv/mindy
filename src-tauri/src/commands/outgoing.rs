@@ -67,15 +67,42 @@ pub async fn send_message(
     let account = state.account(&message.account_id).await?;
     // Reject unknown or foreign identity ids before accessing credentials or mail.
     let identity = identities.resolve(&account.id, message.identity_id.as_deref())?;
-    let credential = state.credential(&account).await?;
+    let (credential, from_cache) = state.credential_with_origin(&account).await?;
     let files = collect_files(&state, &message).await?;
     // One counted attempt on the SMTP server's own limits (see `AppState::smtp_attempt`).
-    let raw = state
-        .smtp_attempt(
+    // If a cached OAuth bearer token is rejected during AUTH (e.g. after sleep),
+    // refresh once and retry before pausing the account.
+    let raw = match state
+        .smtp_attempt_with_pause(
             &account,
+            &credential,
+            !from_cache,
             smtp::send(&account, &credential, &message, &files, identity.as_ref()),
         )
-        .await?;
+        .await
+    {
+        Ok(raw) => raw,
+        Err(err) if from_cache && err.is_auth() => {
+            let (fresh, _) = match state.credential_with_origin(&account).await {
+                Ok(resolved) => resolved,
+                Err(refresh_err) => {
+                    if refresh_err.is_auth() {
+                        state.mark_auth_paused_with(&account.id, refresh_err.is_auth_retryable());
+                    }
+                    return Err(refresh_err);
+                }
+            };
+            state
+                .smtp_attempt_with_pause(
+                    &account,
+                    &fresh,
+                    true,
+                    smtp::send(&account, &fresh, &message, &files, identity.as_ref()),
+                )
+                .await?
+        }
+        Err(err) => return Err(err),
+    };
     // The draft is only removed once the server accepted the message. A failure
     // here is reported, never turned into a send error that invites a duplicate.
     if let Some(draft) = message.draft.clone() {
