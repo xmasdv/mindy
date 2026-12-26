@@ -41,6 +41,13 @@ export interface ActionsContext {
 
 type Undo = () => void;
 
+/** Human-readable account label for action error toasts: display name when set, otherwise email, falling back to id only if unknown. */
+function accountLabel(s: ActionsContext, accountId: string): string {
+  const account = s.accounts.items.find((a) => a.id === accountId);
+  if (!account) return accountId;
+  return account.displayName?.trim() || account.email || accountId;
+}
+
 /**
  * The ONE "must sync first" step. Rows that are only display rows (header index, or a list without a
  * generation) have no identity to act on: the list is synced, which replaces them with live rows of the same
@@ -460,7 +467,7 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
     }
     const { accountId, folder } = entry.group.folder;
     failed += entry.group.refs.length;
-    toasts.error(t("mail.actions.deleteFailed", { folder, accountId, reason: userMessage(e) }));
+    toasts.error(t("mail.actions.deleteFailed", { folder, account: accountLabel(s, accountId), reason: userMessage(e) }));
   };
 
   const runDelete = async (group: Group, inTrash: boolean): Promise<DeleteResult | DeleteOutcome | null> => {
@@ -585,7 +592,7 @@ export async function reportSpam(s: ActionsContext, spam: boolean, keys: string[
       } else {
         hadError = true;
         if (!(result.error instanceof RolePromptCancelled)) {
-          toasts.error(t("mail.actions.updateFailed", { folder, accountId, reason: userMessage(result.error) }));
+          toasts.error(t("mail.actions.updateFailed", { folder, account: accountLabel(s, accountId), reason: userMessage(result.error) }));
         }
       }
     }
@@ -618,7 +625,7 @@ export async function moveToSpecial(s: ActionsContext, role: "archive" | "junk",
       // The user went elsewhere while folders loaded: the move is not theirs any more.
       if (s.selection.batchBusy || epoch !== s.list.viewEpoch) return;
       if (!s.accounts.folders[accountId] && s.accounts.foldersError[accountId]) {
-        toasts.error(t("mail.actions.foldersLoadFailed", { accountId, reason: inSentence(s.accounts.foldersError[accountId]) }));
+        toasts.error(t("mail.actions.foldersLoadFailed", { account: accountLabel(s, accountId), reason: inSentence(s.accounts.foldersError[accountId]) }));
         continue;
       }
       let target = s.accounts.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
@@ -629,7 +636,7 @@ export async function moveToSpecial(s: ActionsContext, role: "archive" | "junk",
         target = s.accounts.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
       }
       if (!target) {
-        toasts.error(t(role === "archive" ? "mail.actions.noArchiveFolder" : "mail.actions.noJunkFolder", { accountId }));
+        toasts.error(t(role === "archive" ? "mail.actions.noArchiveFolder" : "mail.actions.noJunkFolder", { account: accountLabel(s, accountId) }));
         continue;
       }
       await moveGroups(
@@ -768,7 +775,7 @@ async function moveGroups(
       } else {
         sameFailed = true;
         allUndoable = false;
-        toasts.error(t("mail.actions.moveFailed", { folder: source.folder, accountId: source.accountId, reason: userMessage(result.error) }));
+        toasts.error(t("mail.actions.moveFailed", { folder: source.folder, account: accountLabel(s, source.accountId), reason: userMessage(result.error) }));
       }
     }
     // The open message was moved away: show the one that took its place, like after a delete.
