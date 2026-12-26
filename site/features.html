@@ -59,7 +59,7 @@
 }
 </script>
 </head>
-<body>
+<body data-version="1.7.1">
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 
 <header class="app-bar">
@@ -83,6 +83,18 @@
       <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
     </button>
     <a class="btn primary hdr-dl desk" href="/download" data-i18n="nav.download">Download</a>
+    <details class="mob-nav">
+      <summary aria-label="Menu" data-i18n-aria-label="nav.menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav class="mob-menu" aria-label="Pages" data-i18n-aria-label="nav.label">
+        <a href="/" data-i18n="pp.nav.home">Home</a>
+        <a href="/features" aria-current="page" data-i18n="nav.features">Features</a>
+        <a href="/download" data-i18n="nav.download">Download</a>
+        <a href="/privacy" data-i18n="nav.privacy">Privacy</a>
+        <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Source code</a>
+      </nav>
+    </details>
   </div>
 </header>
 
@@ -116,7 +128,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/unified">
-            <img src="shots/features/unified-en-light.png" width="1300" height="940" loading="lazy" alt="Unified inbox message list showing a colored account badge next to each email." data-i18n-alt="ft.b1.c1.alt">
+            <img src="shots/features/unified-en-light.webp" width="1300" height="940" loading="lazy" alt="Unified inbox message list showing a colored account badge next to each email." data-i18n-alt="ft.b1.c1.alt">
           </picture>
         </figure>
       </div>
@@ -127,7 +139,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/folders">
-            <img src="shots/features/folders-en-light.png" width="1400" height="1041" loading="lazy" alt="Mindy sidebar showing Favorites quick views (All inboxes, Unread, Flagged), collapsible sidebar toggle, and account folders." data-i18n-alt="ft.b1.c2.alt">
+            <img src="shots/features/folders-en-light.webp" width="1400" height="1041" loading="lazy" alt="Mindy sidebar showing Favorites quick views (All inboxes, Unread, Flagged), collapsible sidebar toggle, and account folders." data-i18n-alt="ft.b1.c2.alt">
           </picture>
         </figure>
       </div>
@@ -145,7 +157,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/multiselect">
-            <img src="shots/features/multiselect-en-light.png" width="940" height="880" loading="lazy" alt="Message list with multiple emails selected, quick filters (All, Unread, Flagged), and batch action buttons." data-i18n-alt="ft.b2.c1.alt">
+            <img src="shots/features/multiselect-en-light.webp" width="940" height="880" loading="lazy" alt="Message list with multiple emails selected, quick filters (All, Unread, Flagged), and batch action buttons." data-i18n-alt="ft.b2.c1.alt">
           </picture>
         </figure>
       </div>
@@ -156,7 +168,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/contextmenu">
-            <img src="shots/features/contextmenu-en-light.png" width="940" height="1040" loading="lazy" alt="Right-click context menu on a message showing reply, forward, flag, mark unread, move, export, and delete." data-i18n-alt="ft.b2.c2.alt">
+            <img src="shots/features/contextmenu-en-light.webp" width="940" height="1040" loading="lazy" alt="Right-click context menu on a message showing reply, forward, flag, mark unread, move, export, and delete." data-i18n-alt="ft.b2.c2.alt">
           </picture>
         </figure>
       </div>
@@ -167,7 +179,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/undo">
-            <img src="shots/features/undo-en-light.png" width="1400" height="544" loading="lazy" alt="Undo notification bar at the bottom of Mindy with an Undo button after moving or deleting a message." data-i18n-alt="ft.b2.c3.alt">
+            <img src="shots/features/undo-en-light.webp" width="1400" height="544" loading="lazy" alt="Undo notification bar at the bottom of Mindy with an Undo button after moving or deleting a message." data-i18n-alt="ft.b2.c3.alt">
           </picture>
         </figure>
       </div>
@@ -185,7 +197,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/rule-create">
-            <img src="shots/features/rule-create-en-light.png" width="1400" height="1000" loading="lazy" alt="Mindy Settings showing the Create new rule form filled in with rule name, conditions, and actions." data-i18n-alt="ft.b8.c1.alt">
+            <img src="shots/features/rule-create-en-light.webp" width="1400" height="1000" loading="lazy" alt="Mindy Settings showing the Create new rule form filled in with rule name, conditions, and actions." data-i18n-alt="ft.b8.c1.alt">
           </picture>
         </figure>
       </div>
@@ -196,7 +208,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/signatures">
-            <img src="shots/features/signatures-en-light.png" width="1400" height="1000" loading="lazy" alt="Mindy Settings under Composing showing custom signatures, default signature selectors for new messages and replies, and sender identities." data-i18n-alt="ft.b8.c2.alt">
+            <img src="shots/features/signatures-en-light.webp" width="1400" height="1000" loading="lazy" alt="Mindy Settings under Composing showing custom signatures, default signature selectors for new messages and replies, and sender identities." data-i18n-alt="ft.b8.c2.alt">
           </picture>
         </figure>
       </div>
@@ -207,7 +219,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/cross-move">
-            <img src="shots/features/cross-move-en-light.png" width="1400" height="1120" loading="lazy" alt="Unified inbox right-click Move to menu showing folders across two different email accounts." data-i18n-alt="ft.b8.c3.alt">
+            <img src="shots/features/cross-move-en-light.webp" width="1400" height="1120" loading="lazy" alt="Unified inbox right-click Move to menu showing folders across two different email accounts." data-i18n-alt="ft.b8.c3.alt">
           </picture>
         </figure>
       </div>
@@ -225,7 +237,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/threads">
-            <img src="shots/features/threads-en-light.png" width="1400" height="1040" loading="lazy" alt="Message reader showing a grouped conversation thread with multiple replies." data-i18n-alt="ft.b3.c1.alt">
+            <img src="shots/features/threads-en-light.webp" width="1400" height="1040" loading="lazy" alt="Message reader showing a grouped conversation thread with multiple replies." data-i18n-alt="ft.b3.c1.alt">
           </picture>
         </figure>
       </div>
@@ -236,7 +248,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/toolbar">
-            <img src="shots/features/toolbar-en-light.png" width="1120" height="680" loading="lazy" alt="Adaptive message toolbar with overflow menu showing Print, Save as PDF, and Export options." data-i18n-alt="ft.b3.c2.alt">
+            <img src="shots/features/toolbar-en-light.webp" width="1120" height="680" loading="lazy" alt="Adaptive message toolbar with overflow menu showing Print, Save as PDF, and Export options." data-i18n-alt="ft.b3.c2.alt">
           </picture>
         </figure>
       </div>
@@ -254,7 +266,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/reply">
-            <img src="shots/features/reply-en-light.png" width="1360" height="1040" loading="lazy" alt="Inline reply editor open below the message being read, with sender identity selector and signature." data-i18n-alt="ft.b4.c1.alt">
+            <img src="shots/features/reply-en-light.webp" width="1360" height="1040" loading="lazy" alt="Inline reply editor open below the message being read, with sender identity selector and signature." data-i18n-alt="ft.b4.c1.alt">
           </picture>
         </figure>
       </div>
@@ -265,7 +277,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/undosend">
-            <img src="shots/features/undosend-en-light.png" width="1200" height="520" loading="lazy" alt="Sending toast notification with a 5-second Undo send button." data-i18n-alt="ft.b4.c2.alt">
+            <img src="shots/features/undosend-en-light.webp" width="1200" height="520" loading="lazy" alt="Sending toast notification with a 5-second Undo send button." data-i18n-alt="ft.b4.c2.alt">
           </picture>
         </figure>
       </div>
@@ -283,7 +295,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/search">
-            <img src="shots/features/search-en-light.png" width="880" height="940" loading="lazy" alt="Global search bar showing matching emails from multiple accounts in one list." data-i18n-alt="ft.b5.c1.alt">
+            <img src="shots/features/search-en-light.webp" width="880" height="940" loading="lazy" alt="Global search bar showing matching emails from multiple accounts in one list." data-i18n-alt="ft.b5.c1.alt">
           </picture>
         </figure>
       </div>
@@ -294,7 +306,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/contacts">
-            <img src="shots/features/contacts-en-light.png" width="1240" height="960" loading="lazy" alt="Mindy local address book showing contact details, groups, notes, and import/export options." data-i18n-alt="ft.b5.c2.alt">
+            <img src="shots/features/contacts-en-light.webp" width="1240" height="960" loading="lazy" alt="Mindy local address book showing contact details, groups, notes, and import/export options." data-i18n-alt="ft.b5.c2.alt">
           </picture>
         </figure>
       </div>
@@ -312,7 +324,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/privacy">
-            <img src="shots/features/privacy-en-light.png" width="1360" height="760" loading="lazy" alt="Message privacy banner showing blocked images, blocked detected trackers, and verified sender status." data-i18n-alt="ft.b6.c1.alt">
+            <img src="shots/features/privacy-en-light.webp" width="1360" height="760" loading="lazy" alt="Message privacy banner showing blocked images, blocked detected trackers, and verified sender status." data-i18n-alt="ft.b6.c1.alt">
           </picture>
         </figure>
       </div>
@@ -323,7 +335,7 @@
         </div>
         <figure class="frame">
           <picture data-shot="features/linkwarn">
-            <img src="shots/features/linkwarn-en-light.png" width="1000" height="478" loading="lazy" alt="Suspicious link confirmation dialog showing the real destination URL before opening." data-i18n-alt="ft.b6.c2.alt">
+            <img src="shots/features/linkwarn-en-light.webp" width="1000" height="478" loading="lazy" alt="Suspicious link confirmation dialog showing the real destination URL before opening." data-i18n-alt="ft.b6.c2.alt">
           </picture>
         </figure>
       </div>
@@ -340,7 +352,7 @@
       </div>
       <figure class="frame feat-wide">
         <picture data-shot="features/themes">
-          <img src="shots/features/themes-en-light.png" width="2240" height="1120" loading="lazy" alt="Mindy appearance settings showing Light, Dark, Aire, Brisa, and Cristal themes." data-i18n-alt="ft.b7.c1.alt">
+          <img src="shots/features/themes-en-light.webp" width="2240" height="1120" loading="lazy" alt="Mindy appearance settings showing Light, Dark, Aire, Brisa, and Cristal themes." data-i18n-alt="ft.b7.c1.alt">
         </picture>
       </figure>
     </div>
@@ -351,7 +363,16 @@
       <img class="cta-mark" src="mindy-icon.png" width="48" height="48" alt="">
       <h2 id="cta-title" data-i18n="cta.h2">Ready when you are. Try Mindy.</h2>
       <p class="lede" data-i18n="cta.lede">Free to download. Works on Windows, Mac and Linux.</p>
-      <div class="btn-row">
+      <div class="btn-row desk">
+        <a class="btn primary lg dl-primary" href="https://github.com/xmasdv/mindy/releases/download/v1.7.1/Mindy_1.7.1_x64-setup.exe">
+          <span data-i18n="dl.win" data-os-label="win">Download free for Windows</span>
+          <span data-i18n="dl.mac" data-os-label="mac" hidden>Download free for Mac</span>
+          <span data-i18n="dl.linux" data-os-label="linux" hidden>Download free for Linux</span>
+        </a>
+        <a class="btn lg" href="https://github.com/xmasdv/mindy" data-i18n="os.btn">See the code on GitHub</a>
+      </div>
+      <p class="dl-meta desk"><span data-i18n="dl.version">Version</span> <span data-version-text>1.7.1</span> · <a href="/download" data-i18n="cta.all">All downloads</a></p>
+      <div class="btn-row phone">
         <a class="btn primary lg" href="/download" data-i18n="ft.cta.btn">Download Mindy</a>
         <a class="btn lg" href="https://github.com/xmasdv/mindy" data-i18n="os.btn">See the code on GitHub</a>
       </div>

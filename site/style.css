@@ -64,6 +64,22 @@ kbd { font-family: var(--font-ui); font-size: 0.9em; padding: 1px 6px; border: 1
 .app-nav a:hover { background: var(--nav-hover); color: var(--nav-text); }
 .app-nav a[aria-current="page"] { background: var(--nav-selected); color: var(--nav-text); font-weight: 600; }
 
+/* Mobile navigation menu (CSS-only <details>, zero inline JS) */
+.mob-nav { display: none; position: relative; flex: none; }
+.mob-nav summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--action-secondary); color: var(--text-primary); cursor: pointer; }
+.mob-nav summary::-webkit-details-marker { display: none; }
+.mob-nav summary:hover { background: var(--action-secondary-hover); border-color: var(--border-strong); }
+.mob-nav summary svg { width: 18px; height: 18px; display: block; }
+.mob-menu { position: absolute; right: 0; top: calc(100% + 8px); min-width: 210px; padding: 6px; background: var(--surface-raised); border: 1px solid var(--border-default); border-radius: var(--radius-md); box-shadow: var(--overlay-shadow-modal); display: flex; flex-direction: column; gap: 2px; z-index: 20; }
+.mob-menu a { color: var(--text-primary); text-decoration: none; padding: 10px 12px; border-radius: var(--radius-sm); font-weight: 500; }
+.mob-menu a:hover { background: var(--nav-hover); }
+.mob-menu a[aria-current="page"] { background: var(--nav-selected); font-weight: 600; }
+
+/* Optional security-warning disclosure on /download */
+.os-help { max-width: 760px; margin: var(--space-5) auto 0; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-raised); }
+.os-help summary { padding: 14px 18px; font-weight: 600; cursor: pointer; color: var(--text-primary); }
+.os-help p { margin: 0; padding: 0 18px 16px; color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.55; }
+
 /* Language switch & theme toggle */
 .lang { display: inline-flex; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; flex: none; }
 .app-bar .lang { margin-left: auto; }
@@ -260,6 +276,7 @@ footer a { color: var(--nav-text); }
 }
 @media (max-width: 760px) {
   .app-nav { display: none; }
+  .mob-nav { display: block; }
 }
 @media (max-width: 640px) {
   .wrap { padding: 0 18px; }

@@ -133,7 +133,7 @@ function buildEsJsonLd(page, ES) {
           softwareVersion: '1.7.1',
           url: 'https://mindy.email/es/',
           downloadUrl: 'https://mindy.email/es/download',
-          screenshot: 'https://mindy.email/shots/inbox-es-light.png',
+          screenshot: 'https://mindy.email/shots/inbox-es-light.webp',
           image: 'https://mindy.email/video/mindy-tour-poster-es.png',
           license: 'https://github.com/xmasdv/mindy',
           sameAs: ['https://github.com/xmasdv/mindy'],
@@ -207,7 +207,7 @@ function buildEsJsonLd(page, ES) {
           softwareVersion: '1.7.1',
           url: 'https://mindy.email/es/download',
           downloadUrl: 'https://mindy.email/es/download',
-          screenshot: 'https://mindy.email/shots/inbox-es-light.png',
+          screenshot: 'https://mindy.email/shots/inbox-es-light.webp',
           image: 'https://mindy.email/video/mindy-tour-poster-es.png',
           license: 'https://github.com/xmasdv/mindy',
           sameAs: ['https://github.com/xmasdv/mindy'],
@@ -294,7 +294,7 @@ function transformPage(page, html, ES) {
     /<meta property="og:image:alt" content="[^"]+">/,
     `<meta property="og:image:alt" content="${OG_IMAGE_ALT_ES[page]}">`
   );
-  out = out.replace(/mindy-tour-poster-en\.png/g, 'mindy-tour-poster-es.png');
+  out = out.replace(/mindy-tour-poster-en\.(png|webp)/g, 'mindy-tour-poster-es.$1');
 
   // 2. Translate all data-i18n* elements and attributes
   out = translateDataI18n(out, ES);
@@ -310,7 +310,7 @@ function transformPage(page, html, ES) {
   // 4. Root-relative assets & Spanish screenshots
   out = out.replace(/(href|src)="(mindy-icon\.png|style\.css|download\.js|theme\.js)"/g, '$1="/$2"');
   out = out.replace(/(src|srcset)="(shots\/[^"]+)"/g, '$1="/$2"');
-  out = out.replace(/-en-(light|dark)\.png/g, '-es-$1.png');
+  out = out.replace(/-en-(light|dark)\.(png|webp)/g, '-es-$1.$2');
   out = out.replace(/(src|href|poster|data-poster)="(video\/[^"]+)"/g, '$1="/$2"');
 
   // 5. Internal links -> /es/...

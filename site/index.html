@@ -41,7 +41,7 @@
       "softwareVersion": "1.7.1",
       "url": "https://mindy.email/",
       "downloadUrl": "https://mindy.email/download",
-      "screenshot": "https://mindy.email/shots/inbox-en-light.png",
+      "screenshot": "https://mindy.email/shots/inbox-en-light.webp",
       "image": "https://mindy.email/video/mindy-tour-poster-en.png",
       "license": "https://github.com/xmasdv/mindy",
       "sameAs": ["https://github.com/xmasdv/mindy"],
@@ -153,6 +153,18 @@
       <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
     </button>
     <a class="btn primary hdr-dl desk" href="/download" data-i18n="nav.download">Download</a>
+    <details class="mob-nav">
+      <summary aria-label="Menu" data-i18n-aria-label="nav.menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav class="mob-menu" aria-label="Pages" data-i18n-aria-label="nav.label">
+        <a href="/" aria-current="page" data-i18n="pp.nav.home">Home</a>
+        <a href="/features" data-i18n="nav.features">Features</a>
+        <a href="/download" data-i18n="nav.download">Download</a>
+        <a href="/privacy" data-i18n="nav.privacy">Privacy</a>
+        <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Source code</a>
+      </nav>
+    </details>
   </div>
 </header>
 
@@ -162,7 +174,7 @@
   <section class="hero" id="top" aria-labelledby="hero-title">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <h1 id="hero-title" data-i18n="hero.h1">All your email in one place. Mindy.</h1>
+        <h1 id="hero-title" data-i18n="hero.h1">All your email in one window.</h1>
         <p class="lede" data-i18n="hero.lede">Mindy brings Gmail, Outlook, iCloud, Yahoo and your business email together on your computer. Free and without ads.</p>
 
         <div class="download desk" id="download">
@@ -191,7 +203,10 @@
 
         <div class="phone">
           <p class="phone-note" data-i18n="phone.note">Mindy is for your computer (Windows, Mac and Linux). There's no phone app yet.</p>
-          <button type="button" class="btn primary lg" id="share" data-i18n="share.btn">Share link</button>
+          <div class="btn-row">
+            <button type="button" class="btn primary lg" id="share" data-i18n="share.btn">Share link</button>
+            <a class="btn lg" href="/features" data-i18n="phone.features">See what Mindy can do</a>
+          </div>
           <p class="share-status" role="status">
             <span data-i18n="share.ok" id="share-ok" hidden>Link copied</span>
             <span data-i18n="share.fail" id="share-fail" hidden>Copy this address:</span>
@@ -203,7 +218,7 @@
       <figure class="frame">
         <div class="frame-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Mindy</span></div>
         <picture data-shot="inbox">
-          <img src="shots/inbox-en-light.png" width="1280" height="800" fetchpriority="high" alt="Mindy's main window: the sidebar shows All inboxes and two accounts, the message list shows mail from both, and the reader on the right shows an open message with its images blocked." data-i18n-alt="alt.hero">
+          <img src="shots/inbox-en-light.webp" width="1280" height="800" fetchpriority="high" alt="Mindy's main window: the sidebar shows All inboxes and two accounts, the message list shows mail from both, and the reader on the right shows an open message with its images blocked." data-i18n-alt="alt.hero">
         </picture>
         <figcaption data-i18n="cap.hero">Sample data.</figcaption>
       </figure>
@@ -216,7 +231,7 @@
       <h2 id="tour-title" data-i18n="tour.h2">See Mindy in action</h2>
       <p class="lede" data-i18n="tour.lede">All your accounts, rules, signatures, undo send and themes in one short tour.</p>
       <div class="video-frame tour-video">
-        <video controls playsinline preload="metadata" poster="video/mindy-tour-poster-en.png" data-poster="video/mindy-tour-poster" width="1920" height="1080" aria-label="Mindy walkthrough video" data-i18n-aria-label="hero.video.aria">
+        <video controls playsinline preload="metadata" poster="video/mindy-tour-poster-en.webp" data-poster="video/mindy-tour-poster" width="1920" height="1080" aria-label="Mindy walkthrough video" data-i18n-aria-label="hero.video.aria">
           <source src="video/mindy-tour.mp4" type="video/mp4">
           <p data-i18n="hero.video.fallback">Your browser cannot play this video. You can <a href="video/mindy-tour.mp4">download the video</a> directly.</p>
         </video>
@@ -249,7 +264,7 @@
       </div>
       <figure class="frame">
         <picture data-shot="search">
-          <img src="shots/search-en-light.png" width="1280" height="800" loading="lazy" alt="Mindy searching every account at once: 14 results for “planning” from all accounts in one list." data-i18n-alt="alt.search">
+          <img src="shots/search-en-light.webp" width="1280" height="800" loading="lazy" alt="Mindy searching every account at once: 14 results for “planning” from all accounts in one list." data-i18n-alt="alt.search">
         </picture>
       </figure>
     </div>
@@ -267,8 +282,8 @@
         </ul>
       </div>
       <figure class="frame">
-        <picture data-shot="reply">
-          <img src="shots/reply-en-light.png" width="1280" height="800" loading="lazy" alt="Mindy's reply box open under the message you're reading, above the original message." data-i18n-alt="alt.reply">
+        <picture data-shot="features/undosend">
+          <img src="shots/features/undosend-en-light.webp" width="1200" height="520" loading="lazy" alt="Mindy's 5-second Undo send bar at the bottom of the window so you can pull a message back before it leaves." data-i18n-alt="alt.mistakes">
         </picture>
       </figure>
     </div>
