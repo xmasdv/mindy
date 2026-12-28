@@ -635,6 +635,114 @@ impl RuleStore {
         Ok(rule)
     }
 
+    /// Returns true when `rule` already routes messages from `normalized_email`
+    /// (lowercase) to Junk.
+    pub fn is_block_rule_for(rule: &Rule, normalized_email: &str) -> bool {
+        let has_junk = rule.actions.iter().any(|a| matches!(a, Action::Junk));
+        if !has_junk {
+            return false;
+        }
+        let matches_sender = |c: &Condition| {
+            c.field == Field::FromAddress && c.value.trim().eq_ignore_ascii_case(normalized_email)
+        };
+        match rule.match_mode {
+            MatchMode::All => rule.conditions.len() == 1 && matches_sender(&rule.conditions[0]),
+            MatchMode::Any => rule.conditions.iter().any(matches_sender),
+        }
+    }
+
+    /// Lowercase sender addresses that already have an enabled Junk block rule
+    /// in `account_id`.
+    pub fn blocked_senders(&self, account_id: &str) -> AppResult<HashSet<String>> {
+        let rules = self.list(account_id)?;
+        let mut out = HashSet::new();
+        for rule in rules {
+            if !rule.enabled || !rule.actions.iter().any(|a| matches!(a, Action::Junk)) {
+                continue;
+            }
+            match rule.match_mode {
+                MatchMode::All if rule.conditions.len() == 1 => {
+                    if rule.conditions[0].field == Field::FromAddress {
+                        out.insert(rule.conditions[0].value.trim().to_ascii_lowercase());
+                    }
+                }
+                MatchMode::Any => {
+                    for c in &rule.conditions {
+                        if c.field == Field::FromAddress {
+                            out.insert(c.value.trim().to_ascii_lowercase());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// Creates a single deduplicated rule moving future mail from `sender_email`
+    /// to Junk in `account_id`. If a matching rule already exists (even with
+    /// different casing), it is reused (and re-enabled if disabled) so duplicate
+    /// rules are never created. Returns `(rule, created)`.
+    pub fn block_sender(&self, account_id: &str, sender_email: &str) -> AppResult<(Rule, bool)> {
+        let email = sender_email.trim().to_ascii_lowercase();
+        if email.is_empty()
+            || !email.contains('@')
+            || email.chars().count() > MAX_TEXT
+            || email
+                .chars()
+                .any(|c| c.is_control() || c.is_ascii_whitespace())
+        {
+            return Err(AppError::rejected(
+                invalid_code::RULE_CONDITION_VALUE,
+                "Enter a valid sender email address",
+            ));
+        }
+        let _guard = self.guard();
+        let mut entries = self.read()?;
+        for entry in &mut entries {
+            if let Entry::Valid(existing) = entry
+                && existing.account_id == account_id
+                && Self::is_block_rule_for(existing, &email)
+            {
+                if !existing.enabled {
+                    existing.enabled = true;
+                    let updated = existing.clone();
+                    self.write(&entries)?;
+                    return Ok((updated, false));
+                }
+                return Ok((existing.clone(), false));
+            }
+        }
+        if entries.iter().filter(|e| e.account() == account_id).count() >= MAX_RULES {
+            return Err(AppError::rejected(
+                invalid_code::RULE_LIMIT,
+                "Too many rules for this account",
+            ));
+        }
+        let mut name = format!("Block {email}");
+        if name.chars().count() > 100 {
+            name = name.chars().take(100).collect();
+        }
+        let mut rule = validate(&Rule {
+            id: String::new(),
+            account_id: account_id.to_string(),
+            enabled: true,
+            name,
+            conditions: vec![Condition {
+                field: Field::FromAddress,
+                op: Op::Equals,
+                value: email,
+            }],
+            match_mode: MatchMode::All,
+            actions: vec![Action::Junk],
+            stop_processing: true,
+        })?;
+        rule.id = uuid::Uuid::new_v4().to_string();
+        entries.push(Entry::Valid(rule.clone()));
+        self.write(&entries)?;
+        Ok((rule, true))
+    }
+
     pub fn delete(&self, account_id: &str, id: &str) -> AppResult<()> {
         let _guard = self.guard();
         let mut entries = self.read()?;

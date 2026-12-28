@@ -202,6 +202,7 @@ fn parse_message_inner(
         seen: false,
         flagged: false,
         sender_state: SenderState::Unknown,
+        unsubscribe: None,
     })
 }
 

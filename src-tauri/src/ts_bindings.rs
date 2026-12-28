@@ -46,6 +46,10 @@ use crate::search::{SearchFilters, SearchScope};
 use crate::shell::{GeneralView, OpenTarget};
 use crate::signature_images::{ImageFailure, ImageFailureKind, ImageReplacement, LocalImage};
 use crate::signatures::{OptimizeSummary, Signature, SignatureImageFailure, Signatures};
+use crate::subscriptions::{
+    BlockSenderResult, SubscriptionGroup, SubscriptionsList, SweepAction, SweepPreview,
+    SweepResult, UnsubscribeInfo,
+};
 use crate::trusted::SenderState;
 use crate::undo_move::{UndoOutcome, UndoRefusal};
 use crate::unified::{Criterion, UnifiedFailure, UnifiedMessage, UnifiedPage};
@@ -182,6 +186,14 @@ fn render() -> String {
         export::<ConversationPage>(&cfg),
         export::<ConversationAction>(&cfg),
         export::<ConversationActionResult>(&cfg),
+        // Subscriptions (2.0 #213)
+        export::<UnsubscribeInfo>(&cfg),
+        export::<SubscriptionGroup>(&cfg),
+        export::<SubscriptionsList>(&cfg),
+        export::<BlockSenderResult>(&cfg),
+        export::<SweepPreview>(&cfg),
+        export::<SweepAction>(&cfg),
+        export::<SweepResult>(&cfg),
     ];
     format!("{HEADER}\n{}\n", decls.join("\n"))
 }

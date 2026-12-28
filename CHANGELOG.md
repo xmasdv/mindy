@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Subscriptions, one-click unsubscribe, block sender, and sender sweep:** messages with `List-Unsubscribe` now offer an **Unsubscribe** button in the reader (supporting RFC 8058 one-click HTTPS POST for verified non-Junk senders with host confirmation, `mailto:` compose handoff, and external link confirmation with deceptive-link warnings); a new **Subscriptions** view groups mailing lists by `List-Id` or sender sorted by volume; **Block sender** creates a single deduplicated Junk rule in Settings → Rules; and **Delete all / Move all from this sender** uses server-side IMAP `SEARCH` with real counts and a **Keep only the latest** option.
+
 ### Fixed
 
 - **Exporting `.eml` messages and saving attachments on Windows:** Windows Attachment Manager (`IAttachmentExecute::SetSource`) now receives `"about:internet"` instead of the bare string `"mail"`, preventing Windows from rejecting saved `.eml` files and attachments with `INET_E_SECURITY_PROBLEM` ("Windows security policy blocked this file") while still applying the Internet-zone Mark-of-the-Web (`ZoneId=3`).

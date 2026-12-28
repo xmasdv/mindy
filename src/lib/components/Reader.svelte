@@ -28,6 +28,7 @@
   import SenderBadge from "./SenderBadge.svelte";
   import TrackerNote from "./TrackerNote.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
+  import { subscriptionsUi } from "#lib/stores/subscriptions.svelte";
 
   const detail = $derived(mail.reader.detail);
   const summary = $derived(mail.list.find(mail.reader.openKey));
@@ -177,6 +178,37 @@
       { id: "print", label: t("reader.printPdf"), icon: "printer", disabled: !detail || actionBusy, run: () => void messageAction("print") },
       { id: "export", label: t("reader.exportEml"), icon: "exportFile", disabled: !detail || actionBusy, run: () => void messageAction("export") },
       { id: "showOriginal", label: t("reader.showOriginal"), menuLabel: showOriginal ? t("reader.showFormatted") : t("reader.showOriginal"), icon: "code", disabled: !detail, pressed: showOriginal, run: () => (showOriginal = !showOriginal) },
+      {
+        id: "blockSender",
+        label: t("subscriptions.block"),
+        icon: "junk",
+        disabled: !detail || !senderEmail,
+        run: () => {
+          const loc = mail.activeLocation;
+          if (loc && senderEmail) void subscriptionsUi.blockSender(loc.accountId, senderEmail);
+        },
+      },
+      {
+        id: "moveAllFromSender",
+        label: t("subscriptions.moveAll"),
+        icon: "move",
+        disabled: !detail || !senderEmail || subscriptionsUi.sweepSearching,
+        run: () => {
+          const loc = mail.activeLocation;
+          if (loc && senderEmail) void subscriptionsUi.requestSweep(loc.accountId, senderEmail, loc.folder, "move");
+        },
+      },
+      {
+        id: "deleteAllFromSender",
+        label: t("subscriptions.deleteAll"),
+        icon: "trash",
+        danger: true,
+        disabled: !detail || !senderEmail || subscriptionsUi.sweepSearching,
+        run: () => {
+          const loc = mail.activeLocation;
+          if (loc && senderEmail) void subscriptionsUi.requestSweep(loc.accountId, senderEmail, loc.folder, "delete");
+        },
+      },
     ];
   });
 
@@ -347,6 +379,24 @@
                   {/if}
                   {#if headFrom?.name}<span class="from-email">&lt;{headFrom.email}&gt;</span>{/if}
                   <SenderBadge state={senderState} {inJunk} mode="inline" />
+                  {#if detail?.unsubscribe && mail.reader.openRef}
+                    <button
+                      class="unsub-btn"
+                      type="button"
+                      onclick={() =>
+                        detail?.unsubscribe &&
+                        mail.reader.openRef &&
+                        subscriptionsUi.requestUnsubscribe(
+                          detail.unsubscribe,
+                          mail.reader.openRef,
+                          addressLabel(headFrom) || senderEmail,
+                          senderEmail,
+                          inJunk,
+                        )}
+                    >
+                      {t("subscriptions.unsubscribe")}
+                    </button>
+                  {/if}
                 </div>
                 {#if detail}
                 <dl class={["recipients", showAllRecipients && "all"]}>
@@ -620,6 +670,20 @@
   }
   .from-name:hover {
     text-decoration: underline;
+  }
+  .unsub-btn {
+    margin-left: var(--space-1);
+    padding: 1px var(--space-2);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .unsub-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--border-default);
   }
   .from-email {
     color: var(--text-secondary);

@@ -33,6 +33,7 @@
   import { view } from "#lib/view.svelte";
   import { flattenGroups, layoutOffsets, scrollTopToReveal, visibleRange, windowSections, OVERSCAN_ITEMS } from "#lib/virtual-list";
   import { ui } from "#lib/ui.svelte";
+  import { subscriptionsUi } from "#lib/stores/subscriptions.svelte";
   import { seedFromMessage } from "#lib/rules";
   import { defaultOptions, hasCriteria, loadScope, saveScope, toFilters, type SearchOptions } from "#lib/search-all";
 
@@ -333,6 +334,41 @@
         submenu: targets,
       },
       { label: t("messageList.menu.createRule"), icon: "settings", disabled: !ruleSeed, run: () => { if (ruleSeed) ui.ruleSeed = ruleSeed; } },
+      ...(single?.from[0]?.email
+        ? [
+            {
+              label: t("subscriptions.block"),
+              icon: "junk",
+              separator: true,
+              run: () => void subscriptionsUi.blockSender(single.ref.accountId, single.from[0].email),
+            },
+            {
+              label: t("subscriptions.moveAll"),
+              icon: "move",
+              disabled: subscriptionsUi.sweepSearching,
+              run: () =>
+                void subscriptionsUi.requestSweep(
+                  single.ref.accountId,
+                  single.from[0].email,
+                  single.ref.folder,
+                  "move",
+                ),
+            },
+            {
+              label: t("subscriptions.deleteAll"),
+              icon: "trash",
+              danger: true,
+              disabled: subscriptionsUi.sweepSearching,
+              run: () =>
+                void subscriptionsUi.requestSweep(
+                  single.ref.accountId,
+                  single.from[0].email,
+                  single.ref.folder,
+                  "delete",
+                ),
+            },
+          ]
+        : []),
       { label: t("messageList.menu.delete"), icon: "trash", danger: true, separator: true, run: () => void mail.requestDelete(rows) },
     ];
   }

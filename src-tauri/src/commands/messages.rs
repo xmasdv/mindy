@@ -369,6 +369,8 @@ pub async fn get_message(
     detail.seen = seen;
     detail.flagged = flagged;
     detail.sender_state = check.for_displayed(displayed).state();
+    detail.unsubscribe =
+        crate::subscriptions::parse_message_unsubscribe(&raw, in_junk, &detail.sender_state);
     // Reading marks the message seen on the server; the index mirrors that.
     note_index(&message.account_id, cache.opened(&message));
     Ok(detail)

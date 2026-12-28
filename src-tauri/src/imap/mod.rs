@@ -48,7 +48,10 @@ pub use mutations::{
     move_messages, move_messages_bound, native_move_plan, remove_exact, report_spam,
     require_native_move, set_flag, spam_plan, spam_target,
 };
-pub use search::{CriteriaHits, search, search_account, search_flag, search_uids};
+pub use search::{
+    CriteriaHits, SenderHit, search, search_account, search_flag, search_sender_in_folder,
+    search_uids,
+};
 pub use threads::{
     MAX_SENT_IDS, SentThreadHits, gmail_thread_ids, parse_thread, sent_members, sort_members,
     validate_header_id,

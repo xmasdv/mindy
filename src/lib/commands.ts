@@ -122,6 +122,11 @@ export const API_COMMANDS = [
   "start_import",
   "commit_import",
   "cancel_import",
+  "unsubscribe_one_click",
+  "list_subscriptions",
+  "block_sender",
+  "sweep_sender_preview",
+  "sweep_sender_execute",
 ] as const;
 
 /** Commands the interface invokes directly, only inside the desktop app (language, updater). */

@@ -271,7 +271,11 @@ html: string,
 /**
  * Plain-text body, used for quoting replies.
  */
-text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, trackersBlocked: number, seen: boolean, flagged: boolean, senderState: SenderState, accountId: string, folder: string, uidValidity: number, uid: number, };
+text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, trackersBlocked: number, seen: boolean, flagged: boolean, senderState: SenderState, 
+/**
+ * Parsed `List-Unsubscribe` / `List-Unsubscribe-Post` metadata, when present.
+ */
+unsubscribe?: UnsubscribeInfo, accountId: string, folder: string, uidValidity: number, uid: number, };
 export type AttachmentRef = { path: string, };
 export type ForwardAttachments = { message: MessageRef, indexes: Array<number>, };
 export type OutgoingMessage = { accountId: string, 
@@ -601,3 +605,80 @@ export type ConversationCursor = { date: string | null, uid: number, key: Thread
 export type ConversationPage = { rows: Array<ConversationRow>, next: ConversationCursor | null, };
 export type ConversationAction = "markRead" | "markUnread" | "flag" | "unflag" | "move" | "archive" | "delete" | "junk";
 export type ConversationActionResult = { applied: number, folder: FolderRef, undo?: number, };
+export type UnsubscribeInfo = { 
+/**
+ * First valid `https://` URI from `List-Unsubscribe`, if any.
+ */
+httpsUrl?: string, 
+/**
+ * Destination host of `https_url`, shown in confirmation dialogs.
+ */
+httpsHost?: string, 
+/**
+ * First valid `mailto:` target from `List-Unsubscribe`, if any.
+ */
+mailto?: MailtoDraft, 
+/**
+ * True when `List-Unsubscribe-Post: List-Unsubscribe=One-Click` is present
+ * alongside a valid `https://` URI.
+ */
+oneClick: boolean, 
+/**
+ * True when Mindy allows in-app one-click POST for this message: requires
+ * `one_click`, not in Junk, and a verified sender (`SenderState::Verified`).
+ */
+oneClickAllowed: boolean, };
+export type SubscriptionGroup = { 
+/**
+ * Stable group identifier (`<accountId>::list:<id>` or `<accountId>::from:<email>`).
+ */
+key: string, accountId: string, 
+/**
+ * Display name (List-Id description, sender display name, or sender email).
+ */
+name: string, 
+/**
+ * Primary sender email address (lowercase).
+ */
+senderEmail: string, 
+/**
+ * Raw `List-Id` value when grouped by `List-Id`.
+ */
+listId?: string, 
+/**
+ * Number of indexed messages in this group.
+ */
+messageCount: number, 
+/**
+ * RFC 3339 date of the newest message in this group, if known.
+ */
+latestDate?: string, 
+/**
+ * Newest indexed message in this group (used as the target for one-click unsubscribe).
+ */
+sampleMessage: MessageRef, 
+/**
+ * Parsed unsubscribe metadata from the newest message carrying `List-Unsubscribe`.
+ */
+unsubscribe?: UnsubscribeInfo, 
+/**
+ * True when the sender already has an enabled Junk block rule in this account.
+ */
+blocked: boolean, };
+export type SubscriptionsList = { groups: Array<SubscriptionGroup>, indexEnabled: boolean, };
+export type BlockSenderResult = { rule: Rule, created: boolean, };
+export type SweepPreview = { accountId: string, senderEmail: string, 
+/**
+ * Exact count of matching messages found on the server.
+ */
+totalCount: number, 
+/**
+ * Matching messages bound to their folder UIDVALIDITY, newest first.
+ */
+messages: Array<MessageRef>, 
+/**
+ * False if a very large folder hit the IMAP search scan cap.
+ */
+complete: boolean, };
+export type SweepAction = { "kind": "delete" } | { "kind": "move", targetFolder: string, };
+export type SweepResult = { affected: number, keptLatest: boolean, };
