@@ -255,6 +255,7 @@ struct Host {
     blocked_until: Option<Instant>,
     failures: u32,
     timeouts: u32,
+    rate_limited: bool,
     budget_logged: bool,
     accounts_on_host: usize,
     gate: Arc<PriorityGate>,
@@ -435,6 +436,7 @@ impl HostGuard {
             Outcome::Reached => {
                 host.failures = 0;
                 host.timeouts = 0;
+                host.rate_limited = false;
                 host.blocked_until = None;
             }
             Outcome::NoAnswer | Outcome::Refused | Outcome::Busy => {
@@ -444,6 +446,7 @@ impl HostGuard {
                 } else {
                     0
                 };
+                host.rate_limited = outcome == Outcome::Busy;
                 let wait = BACKOFF[(host.failures as usize - 1).min(BACKOFF.len() - 1)];
                 host.blocked_until = Some(now + wait);
                 // Once per pause, not once per attempt.
@@ -456,6 +459,25 @@ impl HostGuard {
                 crate::logging::log_host(event);
             }
         }
+    }
+
+    /// Records a provider rate-limit / throttling response on `key` (for example
+    /// on an already-open session) and returns the active backoff duration.
+    pub fn report_rate_limit(&self, key: &str) -> Duration {
+        self.report(key, Outcome::Busy);
+        self.rate_limit_wait(key).unwrap_or(BACKOFF[0])
+    }
+
+    /// Remaining backoff duration when `key` is currently paused because the
+    /// provider answered with a throttling / rate-limit response.
+    pub fn rate_limit_wait(&self, key: &str) -> Option<Duration> {
+        let now = Instant::now();
+        let hosts = crate::state::lock(&self.hosts);
+        let host = hosts.get(key)?;
+        if !host.rate_limited {
+            return None;
+        }
+        host.blocked_until.filter(|u| *u > now).map(|u| u - now)
     }
 
     /// How long `key` is paused for the user's accounts, if it is.
@@ -1158,6 +1180,35 @@ mod tests {
         assert_eq!(host_window_budget(4), 48);
         assert_eq!(host_window_budget(8), 96);
         assert_eq!(host_window_budget(12), 96);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rate_limit_wait_tracks_busy_backoff_and_clears_on_success() {
+        let guard = HostGuard::default();
+
+        // Non-busy failures do not set rate_limit_wait.
+        guard.report("h", Outcome::NoAnswer);
+        assert_eq!(guard.rate_limit_wait("h"), None);
+        guard.report("h", Outcome::Reached);
+
+        // Throttling responses set rate_limit_wait to the real exponential backoff.
+        assert_eq!(guard.report_rate_limit("h"), BACKOFF[0]);
+        assert_eq!(guard.rate_limit_wait("h"), Some(BACKOFF[0]));
+
+        advance(Duration::from_secs(10)).await;
+        assert_eq!(
+            guard.rate_limit_wait("h"),
+            Some(BACKOFF[0] - Duration::from_secs(10))
+        );
+
+        // A second throttling response advances the backoff.
+        assert_eq!(guard.report_rate_limit("h"), BACKOFF[1]);
+        assert_eq!(guard.rate_limit_wait("h"), Some(BACKOFF[1]));
+
+        // A successful command/connect clears the rate-limit state immediately.
+        guard.report("h", Outcome::Reached);
+        assert_eq!(guard.rate_limit_wait("h"), None);
+        assert_eq!(guard.wait("h"), None);
     }
 
     #[tokio::test(start_paused = true)]

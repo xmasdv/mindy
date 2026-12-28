@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Provider rate-limit banner:** when Gmail (`[THROTTLED]`, `[OVERQUOTA]`, `"Too many simultaneous connections"`), Outlook.com, or shared hosting throttles an IMAP connection, Mindy now shows a calm banner on that account explaining the temporary limit and counting down to the real retry time from the host backoff, clearing automatically after a successful IMAP command or sync.
+
 ### Fixed
 
 - **Exporting `.eml` messages and saving attachments on Windows:** Windows Attachment Manager (`IAttachmentExecute::SetSource`) now receives `"about:internet"` instead of the bare string `"mail"`, preventing Windows from rejecting saved `.eml` files and attachments with `INET_E_SECURITY_PROBLEM` ("Windows security policy blocked this file") while still applying the Internet-zone Mark-of-the-Web (`ZoneId=3`).

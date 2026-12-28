@@ -408,6 +408,7 @@ export type MailChangedEvent = { accountId: string, folder: string, };
 export type WatcherState = "connected" | "idle" | "error";
 export type WatcherStatusEvent = { accountId: string, state: WatcherState, error?: string, };
 export type FolderStatusEvent = { accountId: string, status: FolderStatus, };
+export type RateLimitEvent = { accountId: string, retryAtMs?: number, };
 export type Contact = { 
 /**
  * Mindy id (a UUID). Photos and groups refer to it.

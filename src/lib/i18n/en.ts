@@ -1183,6 +1183,11 @@ export const en = {
   "messageList.bar.unifiedFailed": "Couldn’t reach",
   "messageList.bar.checkPassword": "Check your password",
   "messageList.bar.nextAttemptIn": "Next attempt in {minutes} min",
+  "rateLimit.banner": "Your mail provider is temporarily limiting connections. {retry}.",
+  "rateLimit.bannerAccount": "{account}: Your mail provider is temporarily limiting connections. {retry}.",
+  "rateLimit.retryInSeconds": "Retrying in {seconds} s",
+  "rateLimit.retryInMinutes": "Retrying in {minutes} min",
+  "rateLimit.retryingSoon": "Retrying shortly",
   "messageList.bar.syncFailed": "Could not sync with the server; showing saved headers, read-only.",
   "messageList.bar.showingLoaded": "Showing {shown} of {loaded} loaded · the filter only applies to loaded messages",
   "messageList.bar.results": {

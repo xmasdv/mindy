@@ -49,7 +49,9 @@ use crate::signatures::{OptimizeSummary, Signature, SignatureImageFailure, Signa
 use crate::trusted::SenderState;
 use crate::undo_move::{UndoOutcome, UndoRefusal};
 use crate::unified::{Criterion, UnifiedFailure, UnifiedMessage, UnifiedPage};
-use crate::watch::{ChangedEvent, FolderStatusEvent, NewMailEvent, StatusEvent, WatcherState};
+use crate::watch::{
+    ChangedEvent, FolderStatusEvent, NewMailEvent, RateLimitEvent, StatusEvent, WatcherState,
+};
 
 const HEADER: &str = "\
 // This file is generated from the Rust IPC types by `src-tauri/src/ts_bindings.rs`.
@@ -151,6 +153,7 @@ fn render() -> String {
         export::<WatcherState>(&cfg),
         export::<StatusEvent>(&cfg),
         export::<FolderStatusEvent>(&cfg),
+        export::<RateLimitEvent>(&cfg),
         // Address book (2.0 #229)
         export::<Contact>(&cfg),
         export::<LabeledValue>(&cfg),

@@ -248,7 +248,22 @@ pub fn run() {
             app.manage(contacts::settings::store(&dir));
             app.manage(contacts::import_session::ImportSessions::default());
             app.manage(undo_move::UndoHistory::default());
-            app.manage(state::AppState::new(store, accounts, secrets));
+            let app_state = state::AppState::new(store, accounts, secrets);
+            let rate_limit_handle = app.handle().clone();
+            app_state.set_rate_limit_listener(move |account_id, retry_at_ms| {
+                let event = watch::RateLimitEvent {
+                    account_id: account_id.to_string(),
+                    retry_at_ms,
+                };
+                if rate_limit_handle.emit("mail:rate-limit", event).is_err() {
+                    logging::log_note(
+                        account_id,
+                        logging::Stage::Watch,
+                        "could not tell the interface",
+                    );
+                }
+            });
+            app.manage(app_state);
             notifications::register_app_id(&app.config().identifier);
             app.manage(notifications::NotificationSettings::new(
                 notifications::SettingsStore::new(&dir),
@@ -329,6 +344,7 @@ pub fn run() {
             commands::accounts::reauth_account,
             commands::accounts::cancel_sign_in,
             commands::accounts::auth_paused_accounts,
+            commands::accounts::rate_limited_accounts,
             commands::accounts::reorder_accounts,
             commands::accounts::remove_account,
             commands::accounts::set_check_interval,

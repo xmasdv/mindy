@@ -16,6 +16,7 @@ export const API_COMMANDS = [
   "reauth_account",
   "cancel_sign_in",
   "auth_paused_accounts",
+  "rate_limited_accounts",
   "reorder_accounts",
   "remove_account",
   "set_check_interval",

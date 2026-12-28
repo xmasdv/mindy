@@ -63,6 +63,7 @@ export type {
   OptimizeSummary,
   OsOpenEvent,
   OutgoingMessage,
+  RateLimitEvent,
   RemoteImages,
   Rule,
   RuleAction,
