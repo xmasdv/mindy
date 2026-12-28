@@ -148,7 +148,7 @@ pub async fn sweep_sender_preview(
         _ => {
             let folders = state.folders(&account).await?;
             let list: Vec<String> = folders
-                .into_iter()
+                .iter()
                 .filter(|f| {
                     f.selectable
                         && !matches!(
@@ -156,7 +156,7 @@ pub async fn sweep_sender_preview(
                             Some(SpecialRole::Sent | SpecialRole::Drafts | SpecialRole::Trash)
                         )
                 })
-                .map(|f| f.path)
+                .map(|f| f.path.clone())
                 .collect();
             if list.is_empty() {
                 vec![unified::INBOX.to_string()]
