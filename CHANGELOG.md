@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-28
+
 ### Added
 
 - **Command palette (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>):** fuzzy keyboard launcher in the main window to jump to any account or folder, move selected messages or conversations to a folder, open Compose, Contacts, or Settings, toggle light/dark theme, and run common mail actions—100% locally in memory.
@@ -498,7 +500,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/xmasdv/mindy/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/xmasdv/mindy/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/xmasdv/mindy/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/xmasdv/mindy/compare/v1.5.0...v1.6.0
