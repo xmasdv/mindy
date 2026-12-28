@@ -3,6 +3,7 @@
 // per-account defaults. Signatures are settings, not mail. The logic that changes them lives in
 // mail/prefs.ts and mail/signatures.ts.
 import { parseReading, type ReadingSettings } from "../list-actions";
+import { loadForgottenAttachmentCheck } from "../forgotten-attachment";
 import { BADGE_KEY, parseBadgeSetting } from "../taskbar-badge";
 import type { Signature } from "../types";
 
@@ -46,6 +47,8 @@ export class PrefsStore {
   conversations = $state(false);
   /** Show a discreet warning dot for unverified senders in the Inbox list. */
   listAuthenticityMarker = $state(true);
+  /** Warn before sending when the non-quoted body mentions an attachment but none are attached. */
+  forgottenAttachmentCheck = $state(loadForgottenAttachmentCheck());
 
   setSidebarCollapsed(collapsed: boolean) {
     this.sidebarCollapsed = collapsed;

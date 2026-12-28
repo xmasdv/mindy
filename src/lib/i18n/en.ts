@@ -328,6 +328,32 @@ export const en = {
   "reader.linkOpenFailed": "Could not open the link.",
   "osOpen.noAccount": "Add an account to compose messages from mailto links.",
 
+  // Inline calendar invitations (iMIP)
+  "calendar.regionLabel": "Calendar invitation",
+  "calendar.untitled": "(Untitled event)",
+  "calendar.badge.cancelled": "Cancelled",
+  "calendar.badge.updated": "Updated",
+  "calendar.badge.reply": "Response",
+  "calendar.when": "When",
+  "calendar.allDay": "All day",
+  "calendar.organizer": "Organizer",
+  "calendar.attendees": "Attendees",
+  "calendar.location": "Location",
+  "calendar.meetingLink": "Join meeting",
+  "calendar.rsvp.accept": "Accept",
+  "calendar.rsvp.maybe": "Maybe",
+  "calendar.rsvp.decline": "Decline",
+  "calendar.rsvp.sending": "Sending response…",
+  "calendar.status.accepted": "Accepted",
+  "calendar.status.tentative": "Maybe",
+  "calendar.status.declined": "Declined",
+  "calendar.status.needsAction": "Pending",
+  "calendar.toast.accepted": "Invitation accepted",
+  "calendar.toast.tentative": "Responded maybe to the invitation",
+  "calendar.toast.declined": "Invitation declined",
+  "calendar.toast.failed": "Could not send your response: {reason}",
+  "calendar.moreAttendees": "+{count} more",
+
   // Message actions
   "message.noSubject": "(no subject)",
 
@@ -1472,6 +1498,39 @@ export const en = {
   "conversation.expandMessage": "Show message",
   "conversation.collapseMessage": "Hide message",
   "conversation.loadError": "Could not load this message: {reason}",
+
+  // Command palette (#291)
+  "palette.title": "Command palette",
+  "palette.searchLabel": "Filter commands",
+  "palette.placeholder": "Type a command, folder, or action…",
+  "palette.resultsLabel": "Matching commands",
+  "palette.empty": "No matching commands.",
+  "palette.cat.actions": "Actions",
+  "palette.cat.navigation": "Go to",
+  "palette.cat.move": "Move to",
+  "palette.cat.appearance": "Appearance",
+  "palette.action.toggleTheme": "Toggle light / dark theme",
+  "palette.action.switchLight": "Switch to light theme",
+  "palette.action.switchDark": "Switch to dark theme",
+  "palette.action.openSettings": "Open settings",
+  "palette.action.addAccount": "Add account",
+  "palette.action.goToFolder": "Go to {folder}",
+  "palette.action.goToAccount": "Open {account}",
+  "palette.action.moveTo": "Move to {folder}",
+  "palette.action.moveSelectedTo": {
+    one: "Move {count} message to {folder}",
+    other: "Move {count} messages to {folder}",
+  },
+  "palette.hint": "↑↓ Navigate · Enter Run · Esc Close",
+
+  // Forgotten-attachment detector (#291)
+  "compose.attachmentCheck.section": "Attachments",
+  "compose.attachmentCheck.settingLabel": "Warn about forgotten attachments",
+  "compose.attachmentCheck.settingHint": "Checks your message text locally before sending when no files are attached.",
+  "compose.attachmentCheck.title": "Forgot an attachment?",
+  "compose.attachmentCheck.message": "Your message mentions an attachment, but no files are attached.",
+  "compose.attachmentCheck.addAttachment": "Add attachment",
+  "compose.attachmentCheck.sendAnyway": "Send anyway",
 } as const satisfies Record<string, MessageEntry>;
 
 export type AnyMessageKey = keyof typeof en;

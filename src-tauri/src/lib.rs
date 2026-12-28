@@ -3,6 +3,7 @@ mod attachment_safety;
 pub mod autodiscover;
 pub mod brand_logos;
 pub mod cache;
+pub mod calendar;
 pub mod commands;
 pub mod compose;
 pub mod contacts;
@@ -398,6 +399,7 @@ pub fn run() {
             commands::messages::report_spam,
             commands::messages::undo_move,
             commands::outgoing::send_message,
+            commands::outgoing::send_imip_reply,
             commands::attachments::save_attachment,
             commands::attachments::open_attachment,
             commands::outgoing::pick_attachments,

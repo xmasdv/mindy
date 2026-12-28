@@ -401,6 +401,19 @@ fn smtp_error(error: lettre::transport::smtp::Error) -> AppError {
     )
 }
 
+/// Sends a pre-built RFC 5322 message over the account's SMTP transport and
+/// returns its formatted bytes so the caller can store a copy in Sent.
+pub async fn send_built_message(
+    account: &Account,
+    credential: &Credential,
+    message: Message,
+) -> AppResult<Vec<u8>> {
+    let formatted = message.formatted();
+    let transport = transport(account, credential)?;
+    transport.send(message).await.map_err(smtp_error)?;
+    Ok(formatted)
+}
+
 /// Sends a message and returns its formatted bytes, so the caller can store
 /// a copy in the Sent folder.
 pub async fn send(
@@ -411,11 +424,7 @@ pub async fn send(
     identity: Option<&Identity>,
 ) -> AppResult<Vec<u8>> {
     let message = build_message_with_identity(account, outgoing, files, identity)?;
-    let formatted = message.formatted();
-
-    let transport = transport(account, credential)?;
-    transport.send(message).await.map_err(smtp_error)?;
-    Ok(formatted)
+    send_built_message(account, credential, message).await
 }
 
 #[cfg(test)]
