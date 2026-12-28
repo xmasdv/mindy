@@ -17,8 +17,12 @@
   import { keyboardRows } from "#lib/list-actions";
   import { printMessageNow } from "#lib/message-actions";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
+  import SubscriptionsView from "#lib/components/SubscriptionsView.svelte";
+  import SweepDialog from "#lib/components/SweepDialog.svelte";
+  import UnsubscribeDialog from "#lib/components/UnsubscribeDialog.svelte";
   import { mail } from "#lib/store.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
+  import { subscriptionsUi } from "#lib/stores/subscriptions.svelte";
   import ContactCardHost from "#lib/components/ContactCardHost.svelte";
   import { onContactsAction, watchContactsWindow } from "#lib/contacts/window-bridge";
   import { loadSidebarCollapsed } from "#lib/stores/prefs.svelte";
@@ -300,6 +304,11 @@
       onpointerdown={(e) => startResize("sidebar", e)}
       onkeydown={(e) => resizeByKey("sidebar", e)}
     ></div>
+    {#if subscriptionsUi.viewOpen}
+      <div class="slot content-slot" style:grid-column="3 / -1" style:grid-row="1 / -1">
+        <SubscriptionsView />
+      </div>
+    {:else}
     <div class="slot content-slot" style:grid-column="3" style:grid-row="1" style:display={showList ? null : "none"}><MessageList bind:searchInput /></div>
     {#if view.pane === "right"}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable window splitter (ARIA separator pattern): arrow keys resize, the pointer drags -->
@@ -323,6 +332,7 @@
         style:grid-column={view.pane === "right" ? "5" : "3"}
         style:grid-row={view.pane === "bottom" ? "2" : "1"}
       ><Reader /></div>
+    {/if}
     {/if}
   </div>
 {/if}
@@ -373,6 +383,8 @@
   />
 {/if}
 
+<UnsubscribeDialog />
+<SweepDialog />
 <Toasts />
 
 <style>

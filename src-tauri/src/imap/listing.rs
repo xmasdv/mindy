@@ -22,7 +22,7 @@ use crate::notifications::NewMessage;
 use crate::paging::offset_sequence;
 use crate::trusted::{SenderCheck, header_values};
 
-fn addresses(list: Option<&Vec<async_imap::imap_proto::Address<'_>>>) -> Vec<Address> {
+pub(super) fn addresses(list: Option<&Vec<async_imap::imap_proto::Address<'_>>>) -> Vec<Address> {
     list.map(|items| {
         items
             .iter()

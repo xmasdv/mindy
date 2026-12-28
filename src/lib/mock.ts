@@ -1571,6 +1571,159 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       bookPhotos.clear();
       bookFrequency.clear();
       return null;
+    case "unsubscribe_one_click": {
+      const ref = args.message as MessageRef;
+      checkRef(ref);
+      const found = folderMessages(ref.accountId, ref.folder).find((m) => m.uid === ref.uid);
+      if (!found) throw appError("not_found", "Message not found", "message");
+      if (ref.folder === "Junk") throw appError("refused", "One-click unsubscribe is not allowed for messages in Junk");
+      if (!found.senderVerified) throw appError("refused", "One-click unsubscribe requires a verified sender");
+      return "unsub.example.com";
+    }
+    case "list_subscriptions": {
+      if (!headerCacheEnabled) return { groups: [], indexEnabled: false };
+      const filterId = (args.accountId as string | null | undefined) ?? null;
+      const targetAccounts = filterId ? accounts.filter((a) => a.id === filterId) : accounts;
+      const groups: Array<{
+        key: string;
+        accountId: string;
+        name: string;
+        senderEmail: string;
+        listId?: string;
+        messageCount: number;
+        latestDate?: string;
+        sampleMessage: MessageRef;
+        unsubscribe?: {
+          httpsUrl?: string;
+          httpsHost?: string;
+          mailto?: { to: string[]; cc: string[]; bcc: string[]; subject: string; body: string };
+          oneClick: boolean;
+          oneClickAllowed: boolean;
+        };
+        blocked: boolean;
+      }> = [];
+      for (const acc of targetAccounts) {
+        const blockedSet = new Set(
+          ruleAccount(acc.id)
+            .filter((r) => r.enabled && r.actions.some((a) => a.type === "junk"))
+            .flatMap((r) => r.conditions.filter((c) => c.field === "fromAddress").map((c) => c.value.trim().toLowerCase())),
+        );
+        const byKey = new Map<string, (typeof groups)[number]>();
+        for (const folder of ["INBOX"]) {
+          for (const msg of folderMessages(acc.id, folder)) {
+            if (!msg.listId && !msg.listUnsubscribe) continue;
+            const from = msg.from[0];
+            if (!from?.email) continue;
+            const email = from.email.trim().toLowerCase();
+            const key = msg.listId ? `${acc.id}::list:${msg.listId.toLowerCase()}` : `${acc.id}::from:${email}`;
+            const sampleMessage: MessageRef = { accountId: acc.id, folder, uidValidity: MOCK_UID_VALIDITY, uid: msg.uid };
+            const existing = byKey.get(key);
+            if (existing) {
+              existing.messageCount += 1;
+              if ((msg.date ?? "") > (existing.latestDate ?? "")) {
+                existing.latestDate = msg.date ?? undefined;
+                existing.sampleMessage = sampleMessage;
+              }
+            } else {
+              byKey.set(key, {
+                key,
+                accountId: acc.id,
+                name: from.name?.trim() || email,
+                senderEmail: email,
+                ...(msg.listId ? { listId: msg.listId } : {}),
+                messageCount: 1,
+                ...(msg.date ? { latestDate: msg.date } : {}),
+                sampleMessage,
+                ...(msg.listUnsubscribe
+                  ? {
+                      unsubscribe: {
+                        httpsUrl: "https://unsub.example.com/optout",
+                        httpsHost: "unsub.example.com",
+                        oneClick: !!msg.listUnsubscribeOneClick,
+                        oneClickAllowed: !!msg.listUnsubscribeOneClick && !!msg.senderVerified,
+                      },
+                    }
+                  : {}),
+                blocked: blockedSet.has(email),
+              });
+            }
+          }
+        }
+        groups.push(...byKey.values());
+      }
+      groups.sort((a, b) => b.messageCount - a.messageCount || (b.latestDate ?? "").localeCompare(a.latestDate ?? ""));
+      return { groups, indexEnabled: true };
+    }
+    case "block_sender": {
+      const accountId = str(args, "accountId");
+      const email = str(args, "senderEmail").trim().toLowerCase();
+      if (!email || !email.includes("@")) throw appError("invalid", "Enter a valid sender email address", "rule_condition_value");
+      const list = ruleAccount(accountId);
+      const existing = list.find(
+        (r) =>
+          r.actions.some((a) => a.type === "junk") &&
+          ((r.match === "all" && r.conditions.length === 1 && r.conditions[0].field === "fromAddress" && r.conditions[0].value.trim().toLowerCase() === email) ||
+            (r.match === "any" && r.conditions.some((c) => c.field === "fromAddress" && c.value.trim().toLowerCase() === email))),
+      );
+      if (existing) {
+        existing.enabled = true;
+        return { rule: structuredClone(existing), created: false };
+      }
+      const created: Rule = {
+        id: `mock-rule-${++nextRule}`,
+        accountId,
+        enabled: true,
+        name: `Block ${email}`,
+        conditions: [{ field: "fromAddress", op: "equals", value: email }],
+        match: "all",
+        actions: [{ type: "junk" }],
+        stopProcessing: true,
+      };
+      rules.set(accountId, [...list, created]);
+      return { rule: structuredClone(created), created: true };
+    }
+    case "sweep_sender_preview": {
+      const accountId = str(args, "accountId");
+      const email = str(args, "senderEmail").trim().toLowerCase();
+      const folder = (args.folderPath as string | null | undefined) ?? null;
+      const folderList = folder ? [folder] : ["INBOX"];
+      const matched: Array<{ date: string; ref: MessageRef }> = [];
+      for (const f of folderList) {
+        for (const msg of folderMessages(accountId, f)) {
+          if (msg.from.some((a) => a.email.trim().toLowerCase() === email)) {
+            matched.push({ date: msg.date ?? "", ref: { accountId, folder: f, uidValidity: MOCK_UID_VALIDITY, uid: msg.uid } });
+          }
+        }
+      }
+      matched.sort((a, b) => b.date.localeCompare(a.date) || b.ref.uid - a.ref.uid);
+      const messages = matched.map((m) => m.ref);
+      return { accountId, senderEmail: email, totalCount: messages.length, messages, complete: true };
+    }
+    case "sweep_sender_execute": {
+      const accountId = str(args, "accountId");
+      const messages = args.messages as MessageRef[];
+      const action = args.action as { kind: "delete" } | { kind: "move"; targetFolder: string };
+      const keepLatest = Boolean(args.keepLatest);
+      const keptLatest = keepLatest && messages.length > 0;
+      const targets = keepLatest ? messages.slice(1) : messages;
+      let affected = 0;
+      for (const ref of targets) {
+        checkRef(ref);
+        const list = folderMessages(accountId, ref.folder);
+        const idx = list.findIndex((m) => m.uid === ref.uid);
+        if (idx < 0) continue;
+        const [removed] = list.splice(idx, 1);
+        if (action.kind === "delete") {
+          if (ref.folder !== "Trash") {
+            folderMessages(accountId, "Trash").unshift(removed);
+          }
+        } else if (action.targetFolder !== ref.folder) {
+          folderMessages(accountId, action.targetFolder).unshift(removed);
+        }
+        affected += 1;
+      }
+      return { affected, keptLatest };
+    }
     default:
       throw appError("invalid", `Unknown command: ${command}`);
   }

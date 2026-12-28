@@ -533,6 +533,10 @@ pub struct MessageDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub calendar_invitation: Option<CalendarInvitation>,
+    /// Parsed `List-Unsubscribe` / `List-Unsubscribe-Post` metadata, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub unsubscribe: Option<crate::subscriptions::UnsubscribeInfo>,
 }
 
 /// A message to send.

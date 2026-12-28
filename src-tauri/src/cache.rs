@@ -705,6 +705,22 @@ impl CacheStore {
         })
     }
 
+    /// Every cached folder of an account with its UIDVALIDITY and rows.
+    /// Empty when the index is off or the account has no cached data.
+    pub fn all_folders(&self, account_id: &str) -> Vec<(String, u32, Vec<StoredRow>)> {
+        let _guard = self.guard();
+        if !self.active() || self.is_removed(account_id) {
+            return Vec::new();
+        }
+        let Some(data) = self.read_logged(account_id) else {
+            return Vec::new();
+        };
+        data.folders
+            .into_iter()
+            .map(|(folder, idx)| (folder, idx.uid_validity, idx.messages))
+            .collect()
+    }
+
     /// Saves a folder's index (trimmed to the cap). Does nothing while off.
     pub fn store_folder(
         &self,

@@ -382,6 +382,96 @@ pub async fn get(url: &str, policy: &Policy) -> AppResult<Response> {
         .unwrap_or(Err(AppError::Timeout))
 }
 
+/// Sends an `application/x-www-form-urlencoded` POST to `url` under `policy`
+/// (used by RFC 8058 one-click unsubscribe). Every hop (including any
+/// redirects) goes through the exact same scheme, scope, DNS pinning,
+/// public-destination, no-proxy, no-cookie, timeout and size-cap rules as
+/// [`get`].
+pub async fn post_form(url: &str, body: &str, policy: &Policy) -> AppResult<Response> {
+    tokio::time::timeout(policy.timeout, fetch_post_form(url, body, policy))
+        .await
+        .unwrap_or(Err(AppError::Timeout))
+}
+
+async fn fetch_post_form(url: &str, body: &str, policy: &Policy) -> AppResult<Response> {
+    let mut current = url::Url::parse(url.trim_matches(|c: char| c.is_ascii_whitespace()))
+        .map_err(|_| refused("invalid address"))?;
+    let mut redirects = 0;
+    let mut use_post = true;
+    let mut response = loop {
+        let pinned = vet(&current, policy).await?;
+        let mut builder = crate::tls::http_client_builder()
+            .timeout(policy.timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            // A proxy would make the connection somewhere Mindy has not vetted.
+            .no_proxy()
+            .user_agent("Mindy");
+        if let Some((host, addr)) = pinned {
+            builder = builder.resolve(&host, addr);
+        }
+        let client = builder
+            .build()
+            .map_err(|e| network(e.without_url().to_string()))?;
+        let request = if use_post {
+            client
+                .post(current.clone())
+                .header(
+                    reqwest::header::CONTENT_TYPE,
+                    "application/x-www-form-urlencoded",
+                )
+                .header("Accept", policy.accept)
+                .body(body.to_owned())
+        } else {
+            client.get(current.clone()).header("Accept", policy.accept)
+        };
+        let response = request.send().await.map_err(request_error)?;
+        if !response.status().is_redirection() {
+            break response;
+        }
+        let status = response.status();
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .ok_or_else(|| refused("a redirect without a destination"))?;
+        let next = next_hop(&current, &location, redirects, policy)?;
+        // RFC 9110: 307/308 preserve the POST method and body; 301/302/303 switch to GET.
+        if !matches!(
+            status,
+            reqwest::StatusCode::TEMPORARY_REDIRECT | reqwest::StatusCode::PERMANENT_REDIRECT
+        ) {
+            use_post = false;
+        }
+        redirects += 1;
+        current = next;
+    };
+    if !response.status().is_success() {
+        return Err(refused(format!(
+            "the server answered HTTP {}",
+            response.status().as_u16()
+        )));
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .unwrap_or_default();
+    let bytes = read_capped(&mut response, policy.max_bytes).await?;
+    Ok(Response {
+        bytes,
+        content_type,
+        url: current,
+    })
+}
+
 async fn fetch(url: &str, policy: &Policy) -> AppResult<Response> {
     let mut current = url::Url::parse(url.trim_matches(|c: char| c.is_ascii_whitespace()))
         .map_err(|_| refused("invalid address"))?;

@@ -29,6 +29,7 @@ pub mod privacy;
 pub mod rules;
 pub mod settings;
 pub mod signatures;
+pub mod subscriptions;
 
 pub(crate) const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
 pub(crate) const MICROSOFT_IMAP_HOST: &str = "outlook.office365.com";

@@ -267,6 +267,11 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `start_import` | `ImportPreview \| null`: the backend's file dialog (vCard `.vcf` or CSV); reads the file (size checked from metadata, then decoded), parses it (vCard, or Google and Outlook CSV by header), and keeps the rows in memory under an opaque `importId` (30 minutes, at most 3). Writes nothing; null when cancelled |
 | `commit_import` | `{importId, defaultAction, overrides}` → `ImportSummary`: one locked book write (all or nothing) that merges, skips or adds each duplicate (default `merge`; `overrides` change single rows), then stores the photos. The session closes on success and is kept on failure |
 | `cancel_import` | `{importId}`: drops an open import without writing anything; an unknown id is ignored |
+| `unsubscribe_one_click` | `{message}` → `string`: sends an RFC 8058 one-click HTTPS POST (`List-Unsubscribe=One-Click`) via `safe_http::post_form` after re-verifying the message on the server; refuses Junk, unverified senders, plain HTTP and non-public IPs; returns the destination host |
+| `list_subscriptions` | `{accountId?}` → `SubscriptionsList`: groups mailing lists/newsletters from the local header index by `List-Id` or sender email, sorted by message volume, excluding Sent/Drafts/Trash/Junk |
+| `block_sender` | `{accountId, senderEmail}` → `BlockSenderResult`: creates a single deduplicated mail rule moving future mail from `senderEmail` to Junk (reuses/re-enables any existing block rule) |
+| `sweep_sender_preview` | `{accountId, senderEmail, folderPath?}` → `SweepPreview`: runs server-side IMAP `UID SEARCH FROM` (filtered to exact sender email) and returns the exact server count and bound `MessageRef`s newest first |
+| `sweep_sender_execute` | `{accountId, messages, action, keepLatest}` → `SweepResult`: deletes or moves the confirmed sweep targets via IMAP, optionally keeping the single latest message, and updates the local header index |
 
 ### Events (backend to UI)
 

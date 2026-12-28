@@ -8,9 +8,9 @@ use std::cmp::Reverse;
 
 use super::capabilities::Capabilities;
 use super::folders::list_folders_mapped;
-use super::listing::{Judge, Verdict, summary_items};
+use super::listing::{Judge, Verdict, addresses, summary_items};
 use super::preview_fetch::{attach_attachments, attach_previews};
-use super::{Stream, quote};
+use super::{Stream, quote, uid_ranges};
 use crate::error::{AppError, AppResult};
 use crate::model::{MessagePage, MessageSummary};
 
@@ -176,6 +176,62 @@ async fn bounded_uid_search_with<S: Stream>(
         found,
         complete,
     })
+}
+
+/// One exact-sender match from a server-side IMAP `UID SEARCH FROM`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SenderHit {
+    pub folder: String,
+    pub uid_validity: u32,
+    pub uid: u32,
+    /// RFC 3339 internal date for ordering newest first across folders.
+    pub date: Option<String>,
+}
+
+/// Runs server-side IMAP `UID SEARCH FROM "<sender_email>"` in `folder`, then
+/// fetches `(UID ENVELOPE INTERNALDATE)` in chunks and filters to exact sender
+/// email matches so substring overlaps in IMAP `SEARCH FROM` are excluded.
+pub async fn search_sender_in_folder<S: Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    sender_email: &str,
+    limit: usize,
+) -> AppResult<(Vec<SenderHit>, bool)> {
+    let mailbox = session.examine(folder).await?;
+    let Some(uid_validity) = mailbox.uid_validity else {
+        return Ok((Vec::new(), true));
+    };
+    let criteria = if sender_email.is_ascii() {
+        format!("FROM {}", quote(sender_email))
+    } else {
+        format!("CHARSET UTF-8 FROM {}", quote(sender_email))
+    };
+    let outcome = bounded_uid_search(session, mailbox.exists, &criteria, limit).await?;
+    if outcome.uids.is_empty() {
+        return Ok((Vec::new(), outcome.complete));
+    }
+    let mut hits = Vec::new();
+    for chunk in outcome.uids.chunks(500) {
+        let set = uid_ranges(chunk);
+        let fetches: Vec<Fetch> = session
+            .uid_fetch(set, "(UID ENVELOPE INTERNALDATE)")
+            .await?
+            .try_collect()
+            .await?;
+        for fetch in &fetches {
+            let Some(uid) = fetch.uid else { continue };
+            let from = addresses(fetch.envelope().and_then(|e| e.from.as_ref()));
+            if crate::subscriptions::matches_exact_sender(&from, sender_email) {
+                hits.push(SenderHit {
+                    folder: folder.to_string(),
+                    uid_validity,
+                    uid,
+                    date: fetch.internal_date().map(|d| d.to_rfc3339()),
+                });
+            }
+        }
+    }
+    Ok((hits, outcome.complete))
 }
 
 /// The newest `limit` UIDs in `folder` matching a complete SEARCH program

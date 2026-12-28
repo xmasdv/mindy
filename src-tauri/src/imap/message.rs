@@ -205,6 +205,7 @@ fn parse_message_inner(
         flagged: false,
         sender_state: SenderState::Unknown,
         calendar_invitation,
+        unsubscribe: None,
     })
 }
 

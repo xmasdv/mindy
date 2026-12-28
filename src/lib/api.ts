@@ -7,6 +7,7 @@ import type { ApiCommand } from "./commands";
 import type { DeleteOutcome } from "./delete-confirm";
 import type {
   AddressBook,
+  BlockSenderResult,
   Contact,
   ContactSettings,
   ConversationAction,
@@ -20,6 +21,10 @@ import type {
   ImportSummary,
   PhotoInput,
   RowDecision,
+  SubscriptionsList,
+  SweepAction,
+  SweepPreview,
+  SweepResult,
   UndoOutcome,
   VcardExported,
   VcardVersion,
@@ -328,6 +333,18 @@ export const api = {
   commitImport: (importId: string, defaultAction: DuplicateAction, overrides: RowDecision[]) => call<ImportSummary>("commit_import", { importId, defaultAction, overrides }),
   /** Drops an open import without writing anything. */
   cancelImport: (importId: string) => call<null>("cancel_import", { importId }),
+  /** Sends an RFC 8058 one-click unsubscribe POST for a verified non-Junk message. Returns destination host. */
+  unsubscribeOneClick: (message: MessageRef) => call<string>("unsubscribe_one_click", { message }),
+  /** Lists grouped subscriptions built from the local header index (one account or all). */
+  listSubscriptions: (accountId: string | null = null) => call<SubscriptionsList>("list_subscriptions", { accountId }),
+  /** Creates a single deduplicated Junk rule for `senderEmail` in `accountId`. */
+  blockSender: (accountId: string, senderEmail: string) => call<BlockSenderResult>("block_sender", { accountId, senderEmail }),
+  /** Server-side IMAP SEARCH preview for sweeping messages from `senderEmail`. */
+  sweepSenderPreview: (accountId: string, senderEmail: string, folderPath: string | null = null) =>
+    call<SweepPreview>("sweep_sender_preview", { accountId, senderEmail, folderPath }),
+  /** Executes a confirmed sender sweep (delete or move), optionally keeping the latest message. */
+  sweepSenderExecute: (accountId: string, messages: MessageRef[], action: SweepAction, keepLatest: boolean) =>
+    call<SweepResult>("sweep_sender_execute", { accountId, messages, action, keepLatest }),
 };
 
 /** Subscribes to backend mail events (IDLE watchers). A no-op outside Tauri. */

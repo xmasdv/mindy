@@ -39,6 +39,7 @@ pub mod signatures;
 pub mod smtp;
 pub mod state;
 pub mod store;
+pub mod subscriptions;
 pub mod taskbar_badge;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -439,6 +440,11 @@ pub fn run() {
             commands::contacts::start_import,
             commands::contacts::commit_import,
             commands::contacts::cancel_import,
+            commands::subscriptions::unsubscribe_one_click,
+            commands::subscriptions::list_subscriptions,
+            commands::subscriptions::block_sender,
+            commands::subscriptions::sweep_sender_preview,
+            commands::subscriptions::sweep_sender_execute,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
