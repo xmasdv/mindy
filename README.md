@@ -14,7 +14,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 [![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte)](https://svelte.dev)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Download](#install) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+[Website](https://mindy.email/) · [Download](https://mindy.email/download) · [Features](https://mindy.email/features) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Contribute](CONTRIBUTING.md)
 
 </div>
 
@@ -30,7 +30,9 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 ## Screenshots
 
-There are no screenshots yet. Contributing the first set is a great [first contribution](CONTRIBUTING.md#good-first-contributions): capture the main window (light and dark), the composer and the settings dialog using a throwaway test account, and place the images in `docs/images/` with a pull request that updates this section. Never include real mail or addresses in screenshots.
+![Mindy inbox in light mode](site/shots/inbox-en-light.webp)
+
+Explore more screenshots (light and dark themes, conversations, composer, contacts, and settings) on the [Mindy features page](https://mindy.email/features).
 
 ## Features
 
@@ -42,25 +44,28 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Navigation | Folder tree per account (clicking a collapsed account expands it and opens its Inbox in one click; clicking an open account collapses it; collapse or expand the sidebar manually at any width via the sidebar footer button or <kbd>Ctrl</kbd>+<kbd>\</kbd>, persisted across restarts), a **Contacts** window button (<kbd>Ctrl</kbd>+<kbd>K</kbd>) next to Compose, unread counts from the server, and unified views (All inboxes, Unread, Flagged, search across accounts) with an account chip on each message. |
 | Folders | Create, rename, move, delete and empty folders from the right-click menu. Trash, Junk, Drafts, Sent and Archive are recognized in many languages, can be mapped per account, and Mindy asks when it cannot tell. |
 | Notifications | Windows toasts for new INBOX mail via IMAP IDLE, with sender avatar, grouping and Reply, Flag and Delete buttons. |
-| Reading | Paged list (newest first), previews for every message, server-side search, optional **Conversations** (off by default; **Settings → Reading → Group messages into conversations**; Gmail `X-GM-THRID`, other servers `References`/`In-Reply-To`, never subject; folder-scoped actions across all conversation messages in that folder; includes Sent replies; earlier messages downloaded only on expand), double-click to open a message in a standalone window, sanitized HTML reader that uses the full pane width, dark-mode message rendering in dark themes (with a per-message **Show original colours** toggle), reply inside the reader. |
+| Reading | Paged list (newest first), previews for every message, server-side search, optional **Conversations** (off by default; **Settings → Reading → Group messages into conversations**; Gmail `X-GM-THRID`, other servers `References`/`In-Reply-To`, never subject; folder-scoped actions across all conversation messages in that folder; includes Sent replies; earlier messages downloaded only on expand), double-click to open a message in a standalone window, sanitized HTML reader that uses the full pane width with an adaptive toolbar (folding extra actions into `⋮` as the window narrows), dark-mode message rendering in dark themes (with a per-message **Show original colours** toggle), inline `.ics` calendar invitations with one-click iMIP **Accept / Maybe / Decline** replies, and reply inside the reader. |
 | Newsletters | A strict allowlist keeps safe layout CSS (selectors, spacing, colors, borders, tables) while stripping anything that could fetch or run code. |
 | Remote images | Blocked by default, and never loaded in Junk. Show them for one message or always for a trusted sender (Settings → Privacy and security). When a message contains tracking pixels (1×1, hidden, or from a bundled offline list), the reader shows a discreet count and keeps those trackers blocked even when images are shown. |
 | Link safety | Warns before opening a link whose visible address differs from its real destination, naming the real host. |
 | Sender authenticity | Shows whether the receiving server confirmed the sender (verified check with domain tooltip, calm unverified warning, **via** label when authenticated for another domain, and display-name spoof warning) with zero network lookups, plus an optional discreet Inbox list marker (Settings → Privacy and security). Never shown in Junk. |
-| Writing | Rich-text composer sent as HTML plus a plain-text alternative. Reply, reply all, forward (forwards carry original attachments). Server-saved drafts. |
+| Writing | Rich-text composer sent as HTML plus a plain-text alternative. Reply, reply all, forward (forwards carry original attachments). Server-saved drafts. Forgotten-attachment detector (checks non-quoted text locally in English and Spanish before sending with zero attachments; toggle in Settings → Composing). |
 | Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. Opening or saving cleans unsafe filenames and checks dangerous extensions across all platforms (including Linux and macOS); on Windows, opening runs an in-memory **AMSI** content scan before writing to disk and marks files with Mark-of-the-Web. |
-| Signatures and identities | Several named HTML signatures with inline images, a default per account, and sender aliases with optional Reply-To. |
+| Signatures and identities | Several named **Visual / HTML** signatures with embedded inline images (including local **Insert image from file** and **Replace from file** in HTML mode), a default per account, and sender aliases with optional Reply-To. |
 | Undo send | Pressing Send closes the composer immediately and sends in the background after five seconds with an **Undo** pill (closing the composer does not cancel a pending send). |
 | Recipient suggestions | To, Cc and Bcc suggest your contacts first, then addresses from messages loaded this session (memory only). |
 | Contacts | A local address book, encrypted with its own key and erasable: saved contact names and initials replace raw sender display names in message lists, search results, and the reader (updating live on save); search; a card from any name with Write, Call, Teams or Meet video and WhatsApp links (and matching-name offers to add a new address to an existing contact); favorites; several emails and phones; groups; photos; import from vCard 2.1/3.0/4.0 and Google or Outlook CSV files after a preview; vCard 3.0 and 4.0 export (with a confirmation warning that exported `.vcf` files are unencrypted plain text). After a reply, Mindy can offer to add the people it wrote to (off by default). |
-| Triage | Flags, mouse and keyboard multi-select (`Shift+Up` / `Shift+Down`, with `Delete`, read, star, archive and move shortcuts acting on the whole selection even with no message open), move, drag and drop to folders (also across accounts), archive, **Report spam / Not spam**, delete (to Trash; permanent deletes always ask for confirmation), and session-only **Undo** (`Ctrl+Z`) for moves, archive, junk and Trash deletes. |
+| Triage | Flags, quick hover **Star** and **Delete** row actions, mouse and keyboard multi-select (`Shift+Up` / `Shift+Down`, with `Delete`, read, star, archive and move shortcuts acting on the whole selection even with no message open), move, drag and drop to folders (also across accounts), archive, **Report spam / Not spam**, delete (to Trash; permanent deletes always ask for confirmation), and session-only **Undo** (`Ctrl+Z`) for moves, archive, junk and Trash deletes. |
+| Subscriptions & cleanup | **Subscriptions** view grouping mailing lists by `List-Id` or sender sorted by volume, **Unsubscribe** in the reader (RFC 8058 one-click HTTPS POST for verified non-Junk senders, `mailto:`, or confirmed link), **Block sender** (deduplicated Junk rule), and server-backed **Delete all / Move all from this sender** with a **Keep only the latest** option. |
+| Command palette | Fuzzy keyboard launcher (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>) to jump to any account or folder, move selected messages, open Compose/Contacts/Settings, switch themes, and run common mail actions—100% locally in memory. |
 | Rules | Message rules applied by Mindy while it is open; drag-to-reorder with live preview in Settings → Rules. |
 | Sender logos | Brand logos (BIMI and site icon) cached per domain, with initials as fallback; can be turned off. |
-| Print and export | Print or save as PDF through the system dialog (remote content always blocked), export the original message as `.eml`, open local `.eml` files in a standalone read-only sanitized reader, and open `mailto:` links directly in a pre-filled compose window. |
+| Print and export | Print or save as PDF (<kbd>Ctrl</kbd>+<kbd>P</kbd>, reader toolbar, or right-click menu; remote content always blocked), export the original message as `.eml` (toolbar or right-click menu), open local `.eml` files in a standalone read-only sanitized reader, and open `mailto:` links directly in a pre-filled compose window. |
 | Appearance | **Light**, **Dark**, **System**, **Brisa**, **Aire** (light with rounded floating cards) and **Cristal** (translucent Windows 11 Mica backdrop following system light/dark, with solid fallback), plus dark-mode message rendering. |
 | Language | English and Español (Latinoamérica), switchable live. |
 | Shortcuts | Several keyboard presets. Press <kbd>?</kbd> in the app. |
-| Updates | Signed updater: official releases check for new versions and install only after you confirm. Builds without a trusted public key and HTTPS endpoint have no update source. |
+| Connection resilience | Shared-host connection pacing, staggered wake reconnects, automatic OAuth token recovery after sleep/hibernation, and a calm **provider rate-limit banner** with a live retry countdown when Gmail, Outlook.com, or shared hosting throttles IMAP. |
+| Updates | Signed updater: official releases check for new versions and show a persistent **Update available** notice in the title bar (plus one toast per version); updates install only after you confirm. Builds without a trusted public key and HTTPS endpoint have no update source. |
 
 Planned, **not** implemented yet: Google Calendar, syncing contacts with Google and Microsoft, code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
 
@@ -77,7 +82,7 @@ While you write, Mindy saves the message to the account's **Drafts** folder on t
 
 ## Install
 
-1. Open the [Releases page](https://github.com/xmasdv/mindy/releases).
+1. Download from [mindy.email/download](https://mindy.email/download) or the [GitHub Releases page](https://github.com/xmasdv/mindy/releases).
 2. **Windows (10/11, 64-bit):** download `Mindy_*_x64-setup.exe` (requires the WebView2 runtime, which Windows 11 includes and the installer fetches on Windows 10 if missing). Run it — the installer is **unsigned**, so Windows SmartScreen may show "Windows protected your PC". Choose **More info → Run anyway** only if you downloaded the file from this repository's Releases page. Code signing is on the [roadmap](docs/ROADMAP.md).
 3. **Linux (x86_64):** download either `Mindy_*_amd64.deb` (Debian/Ubuntu) or `Mindy_*_amd64.AppImage`.
    - **Runtime dependencies:** both packages require **WebKitGTK 4.1** (`libwebkit2gtk-4.1-0`) and a running Secret Service keyring (such as GNOME Keyring or KWallet) for stored credentials; the `.deb` declares its runtime dependencies for `apt`, while the `.AppImage` additionally requires **FUSE 2** (`libfuse2`).
@@ -89,7 +94,7 @@ While you write, Mindy saves the message to the account's **Drafts** folder on t
 
 Releases are built by [GitHub Actions](.github/workflows/release.yml) from a tagged commit and published by the maintainer after review; see [docs/RELEASING.md](docs/RELEASING.md).
 
-Official builds include **Sign in with Google**. Until Google finishes reviewing Mindy (submitted in December 2026), the first sign-in shows Google's "Google hasn't verified this app" notice: choose **Advanced → Go to Mindy (unsafe)** to continue, and at most 100 Google accounts can sign in before the review is approved. Mindy has no server: mail goes only between your computer and Google ([privacy policy](https://mindy.becominds.com/privacy.html)). IMAP/SMTP password and app-password accounts work everywhere.
+Official builds include **Sign in with Google**. Until Google finishes reviewing Mindy (submitted in December 2026), the first sign-in shows Google's "Google hasn't verified this app" notice: choose **Advanced → Go to Mindy (unsafe)** to continue, and at most 100 Google accounts can sign in before the review is approved. Mindy has no server: mail goes only between your computer and Google ([privacy policy](https://mindy.email/privacy)). IMAP/SMTP password and app-password accounts work everywhere.
 
 ## Build from source
 
@@ -200,6 +205,8 @@ Mindy sends no telemetry. Besides your own mail servers it contacts only the hos
 | [Product](docs/PRODUCT.md) | Users, scope and non-goals |
 | [Security model](docs/SECURITY.md) | Threats, controls, the list of network destinations and invariants |
 | [Open-source model](docs/OPEN_SOURCE.md) | Licensing and contribution terms |
+| [Google OAuth](docs/GOOGLE_OAUTH.md) | Google Cloud OAuth setup and verification notes |
+| [Website](docs/WEBSITE.md) | Public website (`mindy.email`) architecture, builds and publishing |
 | [Releasing](docs/RELEASING.md) | Release workflow and updater trust |
 | [Installer testing](docs/INSTALLER-TESTING.md) | Windows installer smoke check |
 | [Design](DESIGN.md) | Visual identity and accessibility |

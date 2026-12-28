@@ -4,33 +4,30 @@ How to turn on **Sign in with Google** for Gmail in official Mindy builds and ta
 
 Mindy's code already implements the flow: OAuth 2.0 with PKCE over a loopback redirect, and XOAUTH2 for IMAP and SMTP. What is missing is a Google Cloud project owned by the maintainer, the client credentials in GitHub, and Google's verification.
 
-> **Status (December 15, 2026):** done up to the review. Project `mindy-517810` (organization becominds.com), External, **In production**; branding verified; restricted-scope verification submitted. Until Google approves, users see the unverified-app notice and at most 100 accounts can sign in. Site: <https://mindy.becominds.com/>.
+> **Status:** Project `mindy-517810`, External, **In production**; branding verified; restricted-scope verification submitted. Until Google approves, users see the unverified-app notice and at most 100 accounts can sign in. Site: <https://mindy.email/> (hosted on Cloudflare Workers, see [WEBSITE.md](WEBSITE.md)).
 
 ## 0. Before you start
 
 | Need | Why | Mindy value |
 |---|---|---|
-| A domain you control, with DNS access | Google verifies the "top private domain" of the homepage and privacy policy in Search Console. A shared `*.github.io` is not accepted | `mindy.becominds.com` (subdomain of the maintainer's `becominds.com`) |
-| Public homepage | Brand verification | `https://mindy.becominds.com/` (from `site/index.html`) |
-| Public privacy policy, on the same domain | Brand and scope verification | `https://mindy.becominds.com/privacy.html` (from `site/privacy.html`). The URL cannot change after approval |
+| A domain you control, with DNS access | Google verifies the "top private domain" of the homepage and privacy policy in Search Console. A shared `*.github.io` is not accepted | `mindy.email` (DNS managed on Cloudflare) |
+| Public homepage | Brand verification | `https://mindy.email/` (from `site/index.html`) |
+| Public privacy policy, on the same domain | Brand and scope verification | `https://mindy.email/privacy` (from `site/privacy.html`, clean URL served by Cloudflare Workers). The URL cannot change after approval |
 | App logo, 120×120 PNG | Consent screen | `site/logo-120.png` (the teal Mindy icon) |
 | A support email you read | Consent screen and Google's review emails | The maintainer's address |
 
-## 1. Domain (`mindy.becominds.com`)
+## 1. Domain (`mindy.email`)
 
-The maintainer already owns `becominds.com`, whose DNS is on Cloudflare and which is verified in Google Search Console. A free subdomain of it is a domain Google accepts without extra checks. (Free shared domains were tried first: `*.github.io` cannot be verified, and `is-a.dev` depends on a volunteer review.)
-
-1. In Cloudflare → `becominds.com` → **DNS** → **Add record**: type `CNAME`, name `mindy`, target `xmasdv.github.io`, **proxy off** (grey cloud, "DNS only"), so GitHub can issue the HTTPS certificate.
+`mindy.email` is a dedicated domain whose DNS is managed on Cloudflare. (`wrangler.jsonc` attaches `mindy.email` and `www.mindy.email` as Cloudflare Workers custom domains, with `www.mindy.email` redirecting `301` to `https://mindy.email/`.)
 
 ## 2. Publish the site on the domain
 
-1. `site/` is published by the **Pages** workflow (Settings → Pages → Source: **GitHub Actions**).
-2. Settings → Pages → **Custom domain** `mindy.becominds.com`, then **Enforce HTTPS** once the certificate is issued.
-3. Keep the repository public. A private repository makes the URLs return 404, and Google withdraws the approval.
+1. `site/` is published to `https://mindy.email/` by **Cloudflare Workers Builds** from the root [`wrangler.jsonc`](../wrangler.jsonc) on every push to `main` (see [WEBSITE.md](WEBSITE.md)).
+2. Keep the site and privacy policy live over HTTPS at `https://mindy.email/` and `https://mindy.email/privacy`, and keep the repository public. If the homepage or privacy policy returns 404, Google withdraws the approval.
 
 ## 3. Verify the domain in Search Console
 
-`becominds.com` is already a verified **Domain** property in Search Console (DNS `TXT` at Cloudflare). The account that verified it must be an Owner or Editor of the Cloud project. **Never delete that record**: removing it breaks the OAuth approval.
+Verify `mindy.email` as a **Domain** property in Google Search Console using a DNS `TXT` record in Cloudflare. The Google account that verified it must be an Owner or Editor of the Cloud project. **Never delete that record**: removing it breaks the OAuth approval.
 
 ## 4. Create the Google Cloud project
 
@@ -41,9 +38,9 @@ The maintainer already owns `becominds.com`, whose DNS is on Cloudflare and whic
      - App name: `Mindy`.
      - Support email: your address.
      - Logo: upload `site/logo-120.png` (the teal Mindy icon, 120×120 PNG). After any icon change, upload the new file here again so the consent screen shows the current icon.
-     - Home page: `https://mindy.becominds.com/`.
-     - Privacy policy: `https://mindy.becominds.com/privacy.html`.
-     - Authorized domain: `becominds.com`.
+     - Home page: `https://mindy.email/`.
+     - Privacy policy: `https://mindy.email/privacy`.
+     - Authorized domain: `mindy.email`.
      - Developer contact: your address.
    - **Audience**: user type **External**. Leave the publishing status in **Testing** for now, and add your Gmail address and any beta testers (100 at most) under **Test users**.
    - **Data access → Add or remove scopes**: add exactly these four. Do not add scopes for features that do not exist yet: Google rejects "future enhancements". Contacts is added only when #231 ships.
@@ -130,4 +127,4 @@ Record in English, at 1080p. Show the whole screen, including the browser addres
 
 ## Related documents
 
-[Releasing](RELEASING.md) | [Security](SECURITY.md) | [Privacy policy source](../site/privacy.html)
+[Releasing](RELEASING.md) | [Website](WEBSITE.md) | [Security](SECURITY.md) | [Privacy policy source](../site/privacy.html)
