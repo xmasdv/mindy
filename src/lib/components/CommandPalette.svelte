@@ -385,8 +385,14 @@
   }
 </script>
 
-<Modal label={t("palette.title")} width="560px" dismissOnBackdrop onrequestclose={onclose}>
+<Modal labelledby="{uid}-title" width="560px" dismissOnBackdrop onrequestclose={onclose}>
   <div class="palette">
+    <header class="header">
+      <h2 id="{uid}-title">{t("palette.title")}</h2>
+      <button class="icon-btn" type="button" aria-label={t("common.close")} onclick={onclose}>
+        <Icon name="x" />
+      </button>
+    </header>
     <div class="search-row">
       <span class="search-icon" aria-hidden="true"><Icon name="search" size={16} /></span>
       <!-- svelte-ignore a11y_autofocus -- opening the command palette focuses its filter input immediately -->
@@ -459,6 +465,19 @@
     flex-direction: column;
     max-height: min(520px, calc(100vh - var(--window-clip-bottom, 0px) - 80px));
     min-height: 0;
+  }
+  .header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .header h2 {
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: 600;
   }
   .search-row {
     flex: none;
