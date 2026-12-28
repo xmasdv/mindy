@@ -3028,8 +3028,7 @@ mod tests {
         let a = account("a1", "ana@gmail.com");
         let state = AppState::new(store, vec![a], Arc::new(MemoryStore::default()));
 
-        let events: Arc<std::sync::Mutex<Vec<(String, Option<u64>)>>> =
-            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events = Arc::new(std::sync::Mutex::new(Vec::<(String, Option<u64>)>::new()));
         let sink = Arc::clone(&events);
         state.set_rate_limit_listener(move |id, until| {
             sink.lock().unwrap().push((id.to_string(), until));
