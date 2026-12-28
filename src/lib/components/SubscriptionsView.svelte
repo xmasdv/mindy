@@ -4,9 +4,14 @@
   import { subscriptionsUi } from "#lib/stores/subscriptions.svelte";
   import type { SubscriptionGroup } from "#lib/types";
   import Icon from "./Icon.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
 
   const accounts = $derived(mail.accounts.items);
   const showAccountBadge = $derived(accounts.length > 1 && subscriptionsUi.accountFilter === null);
+  const accountOptions = $derived([
+    { value: "", label: t("subscriptions.allAccounts") },
+    ...accounts.map((acc) => ({ value: acc.id, label: acc.email })),
+  ]);
 
   function accountEmail(accountId: string): string {
     return accounts.find((a) => a.id === accountId)?.email ?? accountId;
@@ -31,20 +36,13 @@
     </div>
     <div class="controls">
       {#if accounts.length > 1}
-        <select
-          class="account-select"
-          aria-label={t("subscriptions.accountFilter")}
+        <ThemedSelect
+          variant="field"
+          label={t("subscriptions.accountFilter")}
           value={subscriptionsUi.accountFilter ?? ""}
-          onchange={(e) => {
-            const v = (e.currentTarget as HTMLSelectElement).value;
-            subscriptionsUi.setAccountFilter(v || null);
-          }}
-        >
-          <option value="">{t("subscriptions.allAccounts")}</option>
-          {#each accounts as acc (acc.id)}
-            <option value={acc.id}>{acc.email}</option>
-          {/each}
-        </select>
+          options={accountOptions}
+          onchange={(v) => subscriptionsUi.setAccountFilter(v || null)}
+        />
       {/if}
       <button
         class="btn sm"
@@ -156,15 +154,6 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .account-select {
-    height: 28px;
-    padding: 0 var(--space-2);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-default);
-    background: var(--surface-base);
-    color: var(--text-primary);
-    font-size: var(--text-sm);
-  }
   .content {
     flex: 1;
     min-height: 0;
@@ -174,7 +163,7 @@
   .empty {
     padding: var(--space-8) var(--space-4);
     text-align: center;
-    color: var(--text-muted);
+    color: var(--text-secondary);
     font-size: var(--text-sm);
   }
   .list {
@@ -219,7 +208,7 @@
     align-items: center;
     gap: var(--space-1);
     font-size: var(--text-xs);
-    color: var(--text-muted);
+    color: var(--text-secondary);
   }
   .email {
     overflow: hidden;
@@ -227,14 +216,14 @@
     white-space: nowrap;
   }
   .badge {
-    font-size: var(--text-2xs, 11px);
+    font-size: var(--text-xs);
     padding: 1px 6px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     flex: none;
   }
   .badge.blocked {
-    background: var(--danger-soft, rgba(220, 38, 38, 0.12));
-    color: var(--danger-text, var(--danger));
+    background: var(--status-danger-bg);
+    color: var(--status-danger);
   }
   .badge.account {
     background: var(--surface-subtle);

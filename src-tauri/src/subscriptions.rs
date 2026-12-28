@@ -408,15 +408,26 @@ struct GroupAcc {
     blocked: bool,
 }
 
+/// Cached rows for one folder of an account: `(folder_path, uid_validity, rows)`.
+pub type CachedFolderRows = (String, u32, Vec<StoredRow>);
+
+/// Per-account input to [`build_subscriptions`].
+pub struct AccountSubscriptionsInput {
+    pub account_id: String,
+    pub folders: Vec<CachedFolderRows>,
+    pub blocked_senders: HashSet<String>,
+}
+
 /// Groups indexed messages by `List-Id` (falling back to sender email when
 /// `List-Unsubscribe` is present without `List-Id`), sorted by message volume
 /// descending, then newest date descending, then name ascending.
-pub fn build_subscriptions(
-    accounts: &[(String, Vec<(String, u32, Vec<StoredRow>)>, HashSet<String>)],
-) -> Vec<SubscriptionGroup> {
+pub fn build_subscriptions(accounts: &[AccountSubscriptionsInput]) -> Vec<SubscriptionGroup> {
     let mut groups: HashMap<String, GroupAcc> = HashMap::new();
 
-    for (account_id, folders, blocked_senders) in accounts {
+    for input in accounts {
+        let account_id = &input.account_id;
+        let folders = &input.folders;
+        let blocked_senders = &input.blocked_senders;
         for (folder, uid_validity, rows) in folders {
             for row in rows {
                 if row.list_id.is_none() && row.list_unsubscribe.is_none() {
@@ -897,8 +908,11 @@ mod tests {
         let mut blocked = HashSet::new();
         blocked.insert("a@example.com".to_string());
 
-        let groups =
-            build_subscriptions(&[("acc-1".into(), vec![("INBOX".into(), 10, rows)], blocked)]);
+        let groups = build_subscriptions(&[AccountSubscriptionsInput {
+            account_id: "acc-1".into(),
+            folders: vec![("INBOX".into(), 10, rows)],
+            blocked_senders: blocked,
+        }]);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].name, "Beta");
         assert_eq!(groups[0].message_count, 2);

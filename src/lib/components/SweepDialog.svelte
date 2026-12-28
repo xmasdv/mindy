@@ -4,6 +4,7 @@
   import { mail } from "#lib/store.svelte";
   import { subscriptionsUi } from "#lib/stores/subscriptions.svelte";
   import Modal from "./Modal.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
 
   const uid = $props.id();
   const prompt = $derived(subscriptionsUi.sweepPrompt);
@@ -19,6 +20,8 @@
     const list = mail.accounts.folders[prompt.preview.accountId] ?? [];
     return list.filter((f) => f.selectable);
   });
+
+  const folderOptions = $derived(targetFolders.map((f) => ({ value: f.path, label: folderLabel(f) })));
 
   const canConfirm = $derived(
     !!prompt &&
@@ -72,22 +75,21 @@
         {/if}
 
         {#if prompt.mode === "move"}
-          <label class="folder-field">
-            <span>{t("subscriptions.targetFolder")}</span>
-            <select
+          <div class="folder-field">
+            <span class="field-label">{t("subscriptions.targetFolder")}</span>
+            <ThemedSelect
+              variant="field"
+              label={t("subscriptions.targetFolder")}
               value={prompt.targetFolder}
+              options={folderOptions}
               disabled={prompt.busy}
-              onchange={(e) => {
+              onchange={(v) => {
                 if (subscriptionsUi.sweepPrompt) {
-                  subscriptionsUi.sweepPrompt.targetFolder = (e.currentTarget as HTMLSelectElement).value;
+                  subscriptionsUi.sweepPrompt.targetFolder = v;
                 }
               }}
-            >
-              {#each targetFolders as folder (folder.path)}
-                <option value={folder.path}>{folderLabel(folder)}</option>
-              {/each}
-            </select>
-          </label>
+            />
+          </div>
         {/if}
       </div>
 
@@ -142,7 +144,7 @@
   }
   .hint {
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--text-secondary);
   }
   .keep-latest {
     display: flex;
@@ -159,13 +161,9 @@
     font-size: var(--text-sm);
     color: var(--text-secondary);
   }
-  .folder-field select {
-    height: 32px;
-    padding: 0 var(--space-2);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-default);
-    background: var(--surface-base);
-    color: var(--text-primary);
+  .field-label {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
   }
   .actions {
     display: flex;

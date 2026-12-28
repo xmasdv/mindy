@@ -13,8 +13,8 @@ use crate::model::{SpecialRole, same_mailbox};
 use crate::rules::RuleStore;
 use crate::state::AppState;
 use crate::subscriptions::{
-    BlockSenderResult, SubscriptionsList, SweepAction, SweepPreview, SweepResult,
-    build_subscriptions, execute_one_click, select_sweep_targets,
+    AccountSubscriptionsInput, BlockSenderResult, SubscriptionsList, SweepAction, SweepPreview,
+    SweepResult, build_subscriptions, execute_one_click, select_sweep_targets,
 };
 use crate::trusted::SenderCheck;
 use crate::unified;
@@ -96,7 +96,11 @@ pub async fn list_subscriptions(
             .filter(|(path, _, _)| !excluded.iter().any(|ex| same_mailbox(path, ex)))
             .collect();
         let blocked = rules.blocked_senders(&account.id).unwrap_or_default();
-        inputs.push((account.id.clone(), cached_folders, blocked));
+        inputs.push(AccountSubscriptionsInput {
+            account_id: account.id.clone(),
+            folders: cached_folders,
+            blocked_senders: blocked,
+        });
     }
 
     Ok(SubscriptionsList {

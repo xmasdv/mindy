@@ -114,8 +114,8 @@
   }
   .warn-note {
     font-size: var(--text-sm);
-    color: var(--danger-text, var(--danger));
-    background: var(--danger-soft, transparent);
+    color: var(--status-danger);
+    background: var(--status-danger-bg);
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-md);
   }
