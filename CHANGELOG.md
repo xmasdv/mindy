@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Command palette (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>):** fuzzy keyboard launcher in the main window to jump to any account or folder, move selected messages or conversations to a folder, open Compose, Contacts, or Settings, toggle light/dark theme, and run common mail actions—100% locally in memory.
+- **Forgotten-attachment detector:** before sending a message or inline reply with zero attachments, Mindy checks the non-quoted body locally for English and Spanish attachment keywords and prompts once with **Add attachment** and **Send anyway** (enabled by default; toggle in **Settings → Composing**).
+
 ### Fixed
 
 - **Exporting `.eml` messages and saving attachments on Windows:** Windows Attachment Manager (`IAttachmentExecute::SetSource`) now receives `"about:internet"` instead of the bare string `"mail"`, preventing Windows from rejecting saved `.eml` files and attachments with `INET_E_SECURITY_PROBLEM` ("Windows security policy blocked this file") while still applying the Internet-zone Mark-of-the-Web (`ZoneId=3`).

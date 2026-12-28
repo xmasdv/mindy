@@ -5,6 +5,7 @@ import { userMessage } from "../errors";
 import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { clampSeconds, type ReadingSettings } from "../list-actions";
+import { saveForgottenAttachmentCheck } from "../forgotten-attachment";
 import { BADGE_KEY } from "../taskbar-badge";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ListStore } from "../stores/list.svelte";
@@ -39,6 +40,11 @@ export function setReading(s: PrefsContext, next: Partial<ReadingSettings>) {
     /* storage unavailable */
   }
   if (s.prefs.reading.mode !== "delay") clearTimeout(s.reader.readTimer);
+}
+
+export function setForgottenAttachmentCheck(s: PrefsContext, enabled: boolean) {
+  s.prefs.forgottenAttachmentCheck = enabled;
+  saveForgottenAttachmentCheck(enabled);
 }
 
 export async function setNotificationSound(s: PrefsContext, enabled: boolean) {
