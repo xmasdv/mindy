@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Inline `.ics` calendar invitations with iMIP replies (#289):** messages containing `text/calendar` parts or `.ics` attachments now render an inline invitation card in the reader showing event title, local-timezone date and time, organizer, attendees, location, safe `https://` meeting links, cancellation/update badges, and one-click **Accept**, **Maybe**, and **Decline** buttons that send standard RFC 6047 iMIP `METHOD:REPLY` responses over the account's SMTP transport without storing calendar data on disk or requesting extra OAuth scopes.
+
 ### Fixed
 
 - **Exporting `.eml` messages and saving attachments on Windows:** Windows Attachment Manager (`IAttachmentExecute::SetSource`) now receives `"about:internet"` instead of the bare string `"mail"`, preventing Windows from rejecting saved `.eml` files and attachments with `INET_E_SECURITY_PROBLEM` ("Windows security policy blocked this file") while still applying the Internet-zone Mark-of-the-Web (`ZoneId=3`).

@@ -10,6 +10,10 @@ use ts_rs::{Config, TS};
 
 use crate::autodiscover::{Discovered, Source as DiscoverSource};
 use crate::cache::{CachedPage, StoredRow};
+use crate::calendar::{
+    CalendarInvitation, CalendarMethod, CalendarPerson, CalendarRsvpStatus, ImipReplyInput,
+    ImipResponse,
+};
 use crate::commands::contacts::{AddressBook, PhotoInput, VcardExported, VcardVersion};
 use crate::commands::signatures::SavedSignature;
 use crate::contacts::import::{
@@ -102,11 +106,17 @@ fn render() -> String {
         export::<SearchFilters>(&cfg),
         export::<AttachmentInfo>(&cfg),
         export::<RemoteImages>(&cfg),
+        export::<CalendarMethod>(&cfg),
+        export::<CalendarRsvpStatus>(&cfg),
+        export::<CalendarPerson>(&cfg),
+        export::<CalendarInvitation>(&cfg),
         export::<MessageDetail>(&cfg),
         // Outgoing mail, drafts, moves and deletes
         export::<AttachmentRef>(&cfg),
         export::<ForwardAttachments>(&cfg),
         export::<OutgoingMessage>(&cfg),
+        export::<ImipResponse>(&cfg),
+        export::<ImipReplyInput>(&cfg),
         export::<AnsweredOutcome>(&cfg),
         export::<SendOutcome>(&cfg),
         export::<MoveStatus>(&cfg),

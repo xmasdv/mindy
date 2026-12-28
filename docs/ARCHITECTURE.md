@@ -226,6 +226,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `report_spam` | "Report spam" (to Junk, read, `$Junk` when the server allows) / "Not spam" (back to INBOX); returns an optional session undo group id when the server reported `COPYUID` |
 | `undo_move` | `UndoOutcome {restored, skipped, refused?}`: undoes a recent move, archive, junk or Trash action by session `groupId` after verifying destination/source `UIDVALIDITY` and destination UID existence (memory-only `UndoHistory`, cap 10, never guesses) |
 | `send_message` | SMTP send through the account; stores `\Answered` on `message.source` after success and returns `{answered: "stored" \| "failed" \| "none"}`; the copy is appended to Sent except on Gmail and Outlook.com |
+| `send_imip_reply` | Builds an RFC 6047 iMIP `METHOD:REPLY` (`text/plain` + `text/calendar; method=REPLY`) and sends it through the account's SMTP transport; stores `\Answered` on `input.source` when provided and writes nothing to disk |
 | `save_attachment` | Saved path, or `null` if cancelled; the effective name is classified, a risky one is confirmed, and the file is scanned and marked by Windows |
 | `open_attachment` | Stages the attachment in Mindy's temp folder, scans it and opens it with the default app; risky types are refused |
 | `pick_attachments` | `{path, name, size}[]` from the native file picker (empty if cancelled) |

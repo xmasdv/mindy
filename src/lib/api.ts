@@ -27,6 +27,7 @@ import type {
 import type {
   Account,
   Identity,
+  ImipReplyInput,
   FlagName,
   Folder,
   FolderSnapshot,
@@ -262,6 +263,8 @@ export const api = {
   undoMove: (groupId: number) => call<UndoOutcome>("undo_move", { groupId }),
   /** Sends; with `message.source` set (a reply) the backend also stores \Answered on it and says whether it did. */
   sendMessage: (message: OutgoingMessage) => call<SendResult>("send_message", { message }),
+  /** Sends an RFC 6047 iMIP METHOD:REPLY RSVP over the account's SMTP transport. */
+  sendImipReply: (input: ImipReplyInput) => call<SendResult>("send_imip_reply", { input }),
   saveAttachment: (message: MessageRef, index: number) => call<string | null>("save_attachment", { message, index }),
   openAttachment: (message: MessageRef, index: number) => call<null>("open_attachment", { message, index }),
   saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>

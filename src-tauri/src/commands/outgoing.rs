@@ -8,6 +8,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use super::{GMAIL_IMAP_HOST, note_index};
 use crate::cache::CacheStore;
+use crate::calendar::{self, ImipReplyInput};
 use crate::compose::{self, FileAttachment};
 use crate::drafts::{self, DraftDetail, DraftSaved};
 use crate::error::{AppError, AppResult, invalid};
@@ -138,6 +139,65 @@ pub async fn send_message(
         }
     }
     let answered = mark_answered(&state, &cache, message.source.as_ref()).await;
+    Ok(SendOutcome { answered })
+}
+
+/// Sends an RFC 6047 iMIP `METHOD:REPLY` RSVP response through the account's
+/// existing SMTP transport. Nothing is written to disk and no extra OAuth
+/// scopes are required.
+#[tauri::command]
+pub async fn send_imip_reply(
+    state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
+    input: ImipReplyInput,
+) -> AppResult<SendOutcome> {
+    let account = state.account(&input.account_id).await?;
+    let (credential, from_cache) = state.credential_with_origin(&account).await?;
+    let first_message = calendar::build_imip_reply_message(&account, &input)?;
+    let raw = match state
+        .smtp_attempt_with_pause(
+            &account,
+            &credential,
+            !from_cache,
+            smtp::send_built_message(&account, &credential, first_message),
+        )
+        .await
+    {
+        Ok(raw) => raw,
+        Err(err) if from_cache && err.is_auth() => {
+            let (fresh, _) = match state.credential_with_origin(&account).await {
+                Ok(resolved) => resolved,
+                Err(refresh_err) => {
+                    if refresh_err.is_auth() {
+                        state.mark_auth_paused_with(&account.id, refresh_err.is_auth_retryable());
+                    }
+                    return Err(refresh_err);
+                }
+            };
+            let retry_message = calendar::build_imip_reply_message(&account, &input)?;
+            state
+                .smtp_attempt_with_pause(
+                    &account,
+                    &fresh,
+                    true,
+                    smtp::send_built_message(&account, &fresh, retry_message),
+                )
+                .await?
+        }
+        Err(err) => return Err(err),
+    };
+    if should_append_sent(&account) {
+        let appended = state
+            .with_session_once(&account.id, |s, caps| {
+                let (raw, mapping) = (raw.clone(), account.special_folders.clone());
+                Box::pin(async move { imap::append_sent(s, caps, &raw, &mapping).await })
+            })
+            .await;
+        if let Err(e) = appended {
+            crate::logging::log_error(&account.id, Stage::Send, &e);
+        }
+    }
+    let answered = mark_answered(&state, &cache, input.source.as_ref()).await;
     Ok(SendOutcome { answered })
 }
 

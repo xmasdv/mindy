@@ -328,6 +328,32 @@ export const en = {
   "reader.linkOpenFailed": "Could not open the link.",
   "osOpen.noAccount": "Add an account to compose messages from mailto links.",
 
+  // Inline calendar invitations (iMIP)
+  "calendar.regionLabel": "Calendar invitation",
+  "calendar.untitled": "(Untitled event)",
+  "calendar.badge.cancelled": "Cancelled",
+  "calendar.badge.updated": "Updated",
+  "calendar.badge.reply": "Response",
+  "calendar.when": "When",
+  "calendar.allDay": "All day",
+  "calendar.organizer": "Organizer",
+  "calendar.attendees": "Attendees",
+  "calendar.location": "Location",
+  "calendar.meetingLink": "Join meeting",
+  "calendar.rsvp.accept": "Accept",
+  "calendar.rsvp.maybe": "Maybe",
+  "calendar.rsvp.decline": "Decline",
+  "calendar.rsvp.sending": "Sending response…",
+  "calendar.status.accepted": "Accepted",
+  "calendar.status.tentative": "Maybe",
+  "calendar.status.declined": "Declined",
+  "calendar.status.needsAction": "Pending",
+  "calendar.toast.accepted": "Invitation accepted",
+  "calendar.toast.tentative": "Responded maybe to the invitation",
+  "calendar.toast.declined": "Invitation declined",
+  "calendar.toast.failed": "Could not send your response: {reason}",
+  "calendar.moreAttendees": "+{count} more",
+
   // Message actions
   "message.noSubject": "(no subject)",
 

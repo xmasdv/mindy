@@ -180,6 +180,8 @@ fn parse_message_inner(
         (true, true) => RemoteImages::Shown,
     };
 
+    let calendar_invitation = crate::calendar::extract_from_message(&message);
+
     Ok(MessageDetail {
         message: at.clone(),
         subject: message.subject().unwrap_or_default().to_string(),
@@ -202,6 +204,7 @@ fn parse_message_inner(
         seen: false,
         flagged: false,
         sender_state: SenderState::Unknown,
+        calendar_invitation,
     })
 }
 

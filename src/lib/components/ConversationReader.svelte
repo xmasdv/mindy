@@ -12,6 +12,7 @@
   import { contacts } from "#lib/stores/contacts.svelte";
   import { refKey, refOf, sameRef, type Address, type AttachmentInfo, type ListRow, type MessageDetail, type MessageRef } from "#lib/types";
   import { actionScopeText } from "#lib/mail/conversations";
+  import CalendarInvitationCard from "./CalendarInvitationCard.svelte";
   import Icon from "./Icon.svelte";
   import InlineComposer from "./InlineComposer.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
@@ -330,6 +331,16 @@
 
       <TrackerNote count={anchorDetail.trackersBlocked} imagesShown={anchorDetail.remoteImages === "shown" && !junkImages} />
 
+      {#if anchorDetail.calendarInvitation}
+        <CalendarInvitationCard
+          invitation={anchorDetail.calendarInvitation}
+          accountId={anchorDetail.accountId}
+          accountEmail={mail.accounts.items.find((a) => a.id === anchorDetail.accountId)?.email}
+          messageId={anchorDetail.messageId}
+          source={refOf(anchorDetail)}
+        />
+      {/if}
+
       <div class={["body", mailUsesLightSheet && "light-sheet"]}>
         {#if anchorDetail.html.trim() && !showOriginal && !junkImages}
           <MessageFrame html={anchorDetail.html} title={t("reader.bodyTitle", { subject: anchorDetail.subject })} originalColours={showOriginalColours} />
@@ -443,6 +454,16 @@
                 {/if}
 
                 <TrackerNote count={detail.trackersBlocked} imagesShown={detail.remoteImages === "shown" && !memberJunkImages(member, detail)} />
+
+                {#if detail.calendarInvitation}
+                  <CalendarInvitationCard
+                    invitation={detail.calendarInvitation}
+                    accountId={detail.accountId}
+                    accountEmail={mail.accounts.items.find((a) => a.id === detail.accountId)?.email}
+                    messageId={detail.messageId}
+                    source={refOf(detail)}
+                  />
+                {/if}
 
                 <div class={["body", mailUsesLightSheet && "light-sheet"]}>
                   {#if detail.html.trim() && !showOriginal && !memberJunkImages(member, detail)}
