@@ -15,7 +15,7 @@ The Windows installer is not Authenticode-signed, so Windows SmartScreen may war
 
 ## How updates work
 
-Mindy checks `https://github.com/xmasdv/mindy/releases/latest/download/latest.json` at startup and from **Settings → Updates**. When a newer version is listed, Mindy shows it and installs it only after the user selects **Install** and confirms. Before installing, the updater verifies the installer's signature against the public key embedded in the app. A network or signature error leaves the current installation unchanged.
+Mindy checks `https://github.com/xmasdv/mindy/releases/latest/download/latest.json` at startup, silently every 6 hours (and on window focus if at least 6 hours have elapsed since the last check, managed by `src/lib/update-notice.ts` in the main window only), and on demand from **Settings → Updates**. When a newer version is listed, Mindy shows a discreet update notice in the main window's title bar (plus a once-per-version toast) and installs the update only after the user opens **Settings → Updates**, selects **Install**, and confirms. Before installing, the updater verifies the installer's signature against the public key embedded in the app. A network or signature error leaves the current installation unchanged.
 
 Because the endpoint uses GitHub's `releases/latest`, which ignores prereleases, update-enabled releases are published as regular releases, not prereleases.
 
@@ -52,11 +52,11 @@ The private key never enters the repository or build logs. The maintainer keeps 
    - **`tauri-action` 1.0 note**: the workflow uses `uploadUpdaterJson: true`, which emits GitHub API asset URLs (`https://api.github.com/repos/.../releases/assets/<id>`) in `latest.json`. In addition, `releaseDraft: true` fails if a non-draft release already exists for that tag. Before publishing the first release built with `tauri-action` 1.0, validate the draft's `latest.json` and update flow against an installed `1.0` client.
 5. Add release notes from `docs/release-notes/` and publish it as a regular release (not a prerelease).
 6. Only after the new release is published and verified as latest, delete superseded releases if wanted. Publish first, delete after, so `releases/latest` never points at nothing. Keep the git tags.
-7. After the new release is published, update the pinned version in `site/index.html`: the `data-version` attribute on `<body>` and the four installer links (`Mindy_<version>_x64-setup.exe`, `_universal.dmg`, `_amd64.AppImage`, `_amd64.deb`), so the website's no-JavaScript download links point to the new release.
+7. After the new release is published, update the pinned version and release metadata across the website files (`site/index.html`, `site/download.html`, `site/download.js`, `site/features.html`, `site/llms.txt`, and `scripts/build-site-es.mjs`), then run `node scripts/build-site-es.mjs` to regenerate all static Spanish pages under `site/es/*.html` so both English and Spanish pages and no-JavaScript download links point to the new release.
 
 ## Website
 
-The public website (`site/`, served at `mindy.email`) is published by **Cloudflare Workers Builds** from `web/wrangler.jsonc` on every push to `main`. It is an assets-only Worker: there is no build step and no Worker script. Setup and dashboard settings are in [`web/README.md`](../web/README.md). Updating the pinned version in `site/index.html` (step 7 above) publishes the new download links the same way.
+The public website (`site/`, served at `https://mindy.email/`) is published by **Cloudflare Workers Builds** from the root [`wrangler.jsonc`](../wrangler.jsonc) on every push to `main`. Every path except `/video/*` is served directly as a static asset; `/video/*` routes first (`run_worker_first: ["/video/*"]`) through [`worker/index.js`](../worker/index.js) to serve `206 Partial Content` byte ranges for Safari/iOS video playback. Static Spanish pages in `site/es/` are generated locally with `node scripts/build-site-es.mjs`. Setup, local verification, and Cloudflare dashboard settings are documented in [WEBSITE.md](WEBSITE.md). Updating the website files and regenerated `site/es/*.html` pages (step 7 above) publishes the new download links on push to `main`.
 
 ## Immutable releases
 

@@ -4,17 +4,26 @@ Mindy ships in **English (`en`)** and **Spanish, Latin America (`es-419`)**. The
 
 ## How translation works
 
-Everything the user can read in the Svelte UI goes through one helper in [`src/lib/locale.svelte.ts`](../src/lib/locale.svelte.ts):
+Every user-visible string in the Svelte UI is stored in typed message catalogs under [`src/lib/i18n/`](../src/lib/i18n/):
+
+- [`src/lib/i18n/en.ts`](../src/lib/i18n/en.ts) — canonical English (`en`) catalog, which defines the `Catalogue`, `MessageKey`, `PluralKey`, and `PluralMessage` types.
+- [`src/lib/i18n/es.ts`](../src/lib/i18n/es.ts) — Spanish (`es-419`) catalog, type-checked with `satisfies Catalogue` so missing keys, extra keys, or mismatched plain/plural shapes fail `npm run check`.
+- [`src/lib/i18n/index.ts`](../src/lib/i18n/index.ts) — `LOCALES` registry and lookup helpers (`t`, `tp`, `tFor`, `tpFor`) using `Intl.PluralRules` and `{name}` placeholder interpolation.
+- [`src/lib/locale.svelte.ts`](../src/lib/locale.svelte.ts) — reactive Svelte 5 rune holding the active locale (`currentLocale()`, `setLocale()`). Changing the language re-renders the interface immediately without a reload.
 
 ```ts
-import { tr } from "#lib/locale.svelte";
+import { t, tp } from "#lib/i18n";
 
-tr("Reply all", "Responder a todos")
+t("reader.replyAll");
+t("updates.toastAvailable", { version });
+tp("list.newMessages", count);
 ```
 
-`tr(en, es)` takes the English text first and the Spanish text second and returns the one for the current locale. The locale is a Svelte 5 rune, so changing the language re-renders the interface immediately without a reload.
+- `t(key, params?)` translates a plain string key for the active locale and replaces `{name}` placeholders from `params`.
+- `tp(key, count, params?)` translates a pluralized key using `Intl.PluralRules` for the active locale's BCP 47 tag (automatically passing `{ count, ...params }`).
+- `tFor(locale, key, params?)` and `tpFor(locale, key, count, params?)` do the same for an explicit `LocaleCode` (useful in tests and non-reactive helpers).
 
-There is no external message catalog. The two strings sit next to each other at the place where they are used, which keeps them in sync during code review.
+[`src/lib/i18n/i18n.test.ts`](../src/lib/i18n/i18n.test.ts) enforces 100% key parity, placeholder parity (`{name}` sets must match across every locale), and plural rule resolution.
 
 Where the preference is stored:
 
@@ -27,64 +36,77 @@ Native-side text is translated in Rust from the same preference: desktop notific
 
 ## Fixing or improving an existing string
 
-1. Find it: search for the English text, for example `grep -rn "Reply all" src` (or use your editor).
-2. Edit the Spanish (or English) argument of that `tr(...)` call. Keep placeholders and punctuation identical.
-3. Preview it: run `npm run dev` (UI only, mock backend) and switch language in **Settings → Language**.
+1. Find the key in `src/lib/i18n/en.ts` or `src/lib/i18n/es.ts` (for example search for `"Reply all"`).
+2. Edit the wording in `src/lib/i18n/es.ts` (or `en.ts`). Keep `{placeholder}` names and punctuation consistent across catalogs.
+3. Preview it: run `npm run dev` (UI only, mock backend) and switch language in **Settings → General**.
 4. Run `npm test` and `npm run check`.
 5. Open a pull request with a Conventional Commit subject such as `fix(locale): correct Spanish wording for reply all`.
 
 ## Adding a new string
 
-When you add UI text, always add both languages in the same change:
+When you add UI text, add the key to both `src/lib/i18n/en.ts` and `src/lib/i18n/es.ts` in the same change, then reference it with `t(...)` or `tp(...)`:
+
+```ts
+// src/lib/i18n/en.ts
+"compose.sendAgain": "Send again",
+
+// src/lib/i18n/es.ts
+"compose.sendAgain": "Enviar de nuevo",
+```
 
 ```svelte
-<button>{tr("Send again", "Enviar de nuevo")}</button>
+<button>{t("compose.sendAgain")}</button>
 ```
 
 Rules:
 
-- **Both arguments are required.** Never commit an untranslated placeholder such as `tr("Save", "Save")`. If you cannot write Spanish, write the English and ask for help in the pull request; a maintainer or contributor will supply the Spanish before merge.
-- **Interpolation:** use template literals in both arguments so word order can differ per language:
+- **Both catalogs are required.** TypeScript (`Catalogue`) and `i18n.test.ts` enforce exact key and placeholder parity. Never commit an untranslated placeholder copy of the English text in `es.ts`; if you cannot write Spanish, mention it in the pull request so a maintainer or contributor can supply it before merge.
+- **Interpolation:** use named `{placeholders}` so word order can differ naturally per language:
   ```ts
-  tr(`Install Mindy ${version}?`, `¿Instalar Mindy ${version}?`)
-  tr(`${count} new messages`, `${count} mensajes nuevos`)
+  // en.ts
+  "updates.confirmInstall": "Install Mindy {version}?",
+  // es.ts
+  "updates.confirmInstall": "¿Instalar Mindy {version}?",
   ```
-- **Plurals:** there is no plural library yet. Use a small conditional in each language, for example `` tr(`${n} ${n === 1 ? "result" : "results"}`, `${n} ${n === 1 ? "resultado" : "resultados"}`) ``.
-- **Data tables:** when text lives in a data structure (for example shortcut labels or provider hints), pass the English from the data and look up the Spanish by key, as `ShortcutsDialog.svelte` does: `tr(s.label, labels[s.id])`.
+- **Plurals:** define a `PluralMessage` object (at least `one` and `other`, or any CLDR categories needed by the language) and call `tp(key, count, params?)`:
+  ```ts
+  // en.ts
+  "search.results": { one: "{count} result", other: "{count} results" },
+  // es.ts
+  "search.results": { one: "{count} resultado", other: "{count} resultados" },
+  ```
 - **Attributes count too:** translate `aria-label`, `title`, `placeholder`, and alt text, not only visible text. Screen-reader users rely on them.
-- **Errors from Rust** (`AppError` messages) are currently English technical messages returned by the backend and shown as-is; user-facing UI wording around them is translated.
+- **Backend errors** arrive as typed `{ kind, detail?, retryAfter? }` objects and are mapped to localized strings in [`src/lib/errors.ts`](../src/lib/errors.ts) via `t(...)` / `tp(...)` — never parse English backend error text in the UI.
 - Keep the same keyboard hints (`Ctrl+R`) in both languages.
 
 ## Style guide for `es-419`
 
 - Use neutral Latin American Spanish, not Spain-specific vocabulary (for example *correo*, *mensaje*, *carpeta*, *archivo adjunto*, *contraseña*).
-- Address the user informally with **tú** forms (*Selecciona*, *Intenta de nuevo*), consistent with existing strings.
+- Address the user informally with **tú** forms (*Selecciona*, *Intenta de nuevo*), consistent with existing strings. Avoid voseo and regional slang.
 - Prefer verbs on buttons (*Enviar*, *Guardar*, *Cancelar*) and sentence case. No trailing period on labels; use a period in full sentences.
 - Established terms in the UI: *Bandeja de entrada*, *Responder*, *Responder a todos*, *Reenviar*, *Destacar* (star), *Archivar*, *Correo no deseado* (junk), *Eliminar*, *Configuración*, *Actualizar*.
 - Keep product and protocol names untranslated: Mindy, IMAP, SMTP, Gmail, OAuth.
 
 ## Adding a new language
 
-The current helper is deliberately small: `tr` has exactly two language arguments and the `Locale` type is `"en" | "es-419"` (mirrored by the Rust `Locale` enum and its validation in `language.rs`). Supporting a third language therefore needs a design change, not just new strings, for example a catalog keyed by the English text, or a variadic `tr`.
+Because the UI uses keyed `Catalogue` modules, adding a new locale does not require touching component call sites:
 
-If you want to add a language:
-
-1. **Open an issue first** titled `Add <language> translation`. Say whether you can commit to maintaining it.
-2. Agree on the catalog design with the maintainers. The change touches:
-   - `src/lib/locale.svelte.ts` (the `Locale` type, `load`, `tr`, `setLocale`)
-   - `src-tauri/src/language.rs` (the `Locale` enum, `set` validation, `export_filter`)
-   - `src-tauri/src/notifications.rs` (notification text per locale)
-   - the language selectors in `Welcome.svelte` and `SettingsDialog.svelte`
-   - every call to `tr(...)` (mechanical, large diff)
-   - tests: `src/lib/locale.test.ts` and the Rust tests in `language.rs`
-3. Land the infrastructure in one pull request, then the translation in another, so each is reviewable.
-4. Name the language selector entry in its own language (for example `Español (Latinoamérica)`, `English`).
+1. **Open an issue first** titled `Add <language> translation` and note whether you can help maintain it.
+2. Add the frontend catalog and register the locale:
+   - Create `src/lib/i18n/<lang>.ts` exporting a catalog typed with `satisfies Catalogue` (matching every key, entry shape, and `{placeholder}` in `src/lib/i18n/en.ts`).
+   - Add one entry to `LOCALES` in `src/lib/i18n/index.ts`.
+   - Update `src/lib/locale.svelte.ts` (`Locale` type, `load`, and `read_language` handling).
+   - Add the language option (named in its own language, for example `English`, `Español (Latinoamérica)`, `Português (Brasil)`) to the language selectors in `Welcome.svelte` and **Settings → General**.
+3. Add the native-side locale in Rust:
+   - `src-tauri/src/language.rs` (add the variant to the `Locale` enum, `as_str`, `set` validation, and `export_filter`).
+   - `src-tauri/src/notifications.rs` (localized desktop notification text for the new `Locale` variant).
+4. Update and run tests: `src/lib/i18n/i18n.test.ts`, `src/lib/locale.test.ts`, and the Rust tests in `src-tauri/src/language.rs`.
 
 ## Checklist for translation pull requests
 
-- [ ] Both languages are present for every new or changed string.
-- [ ] Placeholders, punctuation and keyboard hints match between languages.
-- [ ] I switched language in the running UI and looked at the affected screens (including long strings: buttons and dialogs must not overflow).
+- [ ] Every new or changed key is present in all catalogs (`src/lib/i18n/en.ts`, `src/lib/i18n/es.ts`, and any other registered locale).
+- [ ] `{placeholder}` names, plural categories, punctuation, and keyboard hints match across languages.
+- [ ] I switched language in **Settings → General** in the running UI and checked the affected screens (including long strings: buttons and dialogs must not overflow).
 - [ ] `npm test` and `npm run check` pass.
 - [ ] No real addresses or mail content appear in strings or screenshots.
 

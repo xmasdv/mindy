@@ -498,7 +498,10 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/xmasdv/mindy/compare/v1.7.0...v1.7.1
+[1.7.0]: https://github.com/xmasdv/mindy/compare/v1.6.0...v1.7.0
+[1.6.0]: https://github.com/xmasdv/mindy/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/xmasdv/mindy/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/xmasdv/mindy/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/xmasdv/mindy/compare/v1.4.0...v1.4.1

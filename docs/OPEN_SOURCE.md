@@ -2,7 +2,7 @@
 
 Mindy is open-source software under the [MIT License](../LICENSE).
 
-> Mindy 1.0 releases include a signed updater, but the Windows installers are not yet Authenticode-signed; see [RELEASING.md](RELEASING.md) and the [roadmap](ROADMAP.md).
+> Official Mindy releases include a signed updater, but the Windows installers are not yet Authenticode-signed and macOS builds are ad-hoc signed (not notarized with an Apple Developer certificate); see [RELEASING.md](RELEASING.md) and the [roadmap](ROADMAP.md).
 
 ## Core licensing
 

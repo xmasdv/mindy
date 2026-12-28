@@ -1,7 +1,8 @@
 # Website deployment (Cloudflare Workers)
 
-`site/` is published as a Cloudflare Worker named `mindy-site`, configured by
-`wrangler.jsonc` at the repository root, at `mindy.email` and `www.mindy.email`. Headers come from `site/_headers`.
+`site/` is live at `https://mindy.email/`, published as a Cloudflare Worker named `mindy-site` and configured by
+`wrangler.jsonc` at the repository root. `www.mindy.email` redirects `301` to the apex `https://mindy.email/`
+via Cloudflare Redirect Rules. Response headers come from `site/_headers`.
 
 Every path except `/video/*` is served directly as a free static-asset request without invoking a script.
 Requests to `/video/*` are routed first (`run_worker_first: ["/video/*"]`) to the minimal Worker script
@@ -12,9 +13,10 @@ which breaks video playback and seeking in Safari and iOS browsers. Because `run
 `/video/*`, only `/video/*` requests count as Worker invocations; all other paths remain free static-asset requests.
 
 Pages and media in `site/`:
-- `/` (`site/index.html`) and `/es/` (`site/es/index.html`) — main landing page (EN/ES) with a 2-column hero and a dedicated `#tour` video section right below it using the self-hosted tour video in `site/video/mindy-tour.mp4` (+ `mindy-tour-poster-{en,es}.png`)
+- `/` (`site/index.html`) and `/es/` (`site/es/index.html`) — main landing page (EN/ES) with a 2-column hero and a dedicated `#tour` video section right below it using the self-hosted tour video in `site/video/mindy-tour.mp4`. Video posters exist in both `.png` (`site/video/mindy-tour-poster-{en,es}.png`, used for Open Graph / Twitter cards) and `.webp` (`site/video/mindy-tour-poster-{en,es}.webp`, used for `<video poster>`).
+- Screenshots: all landing-page and feature screenshots are WebP under `site/shots/` and `site/shots/features/` (in light and dark variants for EN and ES).
 - Theme: light mode is always the default; `site/theme.js` applies a saved dark preference before first paint (`localStorage` key `mindy-theme`), and the header toggle switches between light and dark styles + screenshots across all pages.
-- `/features` (`site/features.html`) and `/es/features` (`site/es/features.html`) — detailed user-facing feature overview with cropped captures in `site/shots/features/`
+- `/features` (`site/features.html`) and `/es/features` (`site/es/features.html`) — detailed user-facing feature overview with cropped WebP captures in `site/shots/features/`
 - `/download` (`site/download.html`) and `/es/download` (`site/es/download.html`) — OS-aware downloads
 - `/privacy` (`site/privacy.html`) and `/es/privacy` (`site/es/privacy.html`) — privacy policy
 - `site/robots.txt`, `site/sitemap.xml`, `site/llms.txt` — crawler directives, multilingual sitemap (`hreflang`), and AI-readable product summary
@@ -30,8 +32,7 @@ node scripts/build-site-es.mjs
 Whenever you edit copy, links, or `ES` translations in `site/*.html` or `site/download.js`, re-run `node scripts/build-site-es.mjs` and commit the updated `site/es/*.html` files. Each page includes canonical URLs, reciprocal `hreflang` (`en`, `es`, `x-default`), Open Graph / Twitter cards, and localized Schema.org JSON-LD (`SoftwareApplication`, `FAQPage`, `VideoObject`, `WebPage`, `BreadcrumbList`). Root `/` always serves English `200 OK` without auto-redirecting; clicking `EN` / `ES` navigates between `/` and `/es/`.
 
 Deployment is done by **Cloudflare Workers Builds**, connected to this repository. Nothing is deployed
-from a laptop or from GitHub Actions. The old GitHub Pages workflow (`.github/workflows/pages.yml`) stays
-until the DNS switch is done.
+from a laptop or from GitHub Actions.
 
 ## Local checks
 
@@ -67,12 +68,9 @@ Every push to `main` then deploys the site.
 
 ## Custom domains
 
-`wrangler.jsonc` declares `mindy.email` and `www.mindy.email` with `custom_domain: true`. On deploy,
-Cloudflare creates the DNS records and certificates automatically when the zone is in the same Cloudflare
-account.
+`wrangler.jsonc` declares `mindy.email` and `www.mindy.email` with `custom_domain: true`. Both domains are
+live on Cloudflare Workers, with `https://mindy.email/` serving the site and a Cloudflare Redirect Rule
+issuing a `301` redirect from `www.mindy.email` to the apex `https://mindy.email/` (preserving path and query).
 
-Before the first deploy with the custom domains:
-
-- Remove any existing **A, AAAA or CNAME** records for `mindy.email` and `www` in the DNS panel. A conflicting
-  record makes the custom domain fail to attach. This includes the records that point to GitHub Pages.
-- Do not remove `.github/workflows/pages.yml` until the DNS switch is complete.
+When re-attaching or migrating custom domains in a Cloudflare zone, remove any conflicting **A, AAAA, or CNAME**
+records for the hostname first so Cloudflare Workers can manage the DNS record and TLS certificate automatically.
