@@ -83,6 +83,7 @@ export const API_COMMANDS = [
   "report_spam",
   "undo_move",
   "send_message",
+  "send_imip_reply",
   "save_attachment",
   "open_attachment",
   "pick_attachments",

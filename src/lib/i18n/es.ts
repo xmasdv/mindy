@@ -325,6 +325,32 @@ export const es = {
   "reader.linkOpenFailed": "No se pudo abrir el enlace.",
   "osOpen.noAccount": "Agrega una cuenta para redactar mensajes desde enlaces mailto.",
 
+  // Invitaciones de calendario en línea (iMIP)
+  "calendar.regionLabel": "Invitación de calendario",
+  "calendar.untitled": "(Evento sin título)",
+  "calendar.badge.cancelled": "Cancelado",
+  "calendar.badge.updated": "Actualizado",
+  "calendar.badge.reply": "Respuesta",
+  "calendar.when": "Cuándo",
+  "calendar.allDay": "Todo el día",
+  "calendar.organizer": "Organizador",
+  "calendar.attendees": "Asistentes",
+  "calendar.location": "Ubicación",
+  "calendar.meetingLink": "Unirse a la reunión",
+  "calendar.rsvp.accept": "Aceptar",
+  "calendar.rsvp.maybe": "Tal vez",
+  "calendar.rsvp.decline": "Rechazar",
+  "calendar.rsvp.sending": "Enviando respuesta…",
+  "calendar.status.accepted": "Aceptada",
+  "calendar.status.tentative": "Tal vez",
+  "calendar.status.declined": "Rechazada",
+  "calendar.status.needsAction": "Pendiente",
+  "calendar.toast.accepted": "Invitación aceptada",
+  "calendar.toast.tentative": "Respondiste tal vez a la invitación",
+  "calendar.toast.declined": "Invitación rechazada",
+  "calendar.toast.failed": "No se pudo enviar tu respuesta: {reason}",
+  "calendar.moreAttendees": "+{count} más",
+
   // Message actions
   "message.noSubject": "(sin asunto)",
 

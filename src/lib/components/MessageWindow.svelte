@@ -18,6 +18,7 @@
   import { theme } from "#lib/theme.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { refOf, type Address, type AttachmentInfo, type MessageDetail, type MessageRef } from "#lib/types";
+  import CalendarInvitationCard from "./CalendarInvitationCard.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
@@ -622,6 +623,16 @@
           {/if}
 
           <TrackerNote count={detail.trackersBlocked} imagesShown={detail.remoteImages === "shown" && !junkImages} />
+
+          {#if detail.calendarInvitation}
+            <CalendarInvitationCard
+              invitation={detail.calendarInvitation}
+              accountId={isLocalEml ? undefined : detail.accountId}
+              accountEmail={isLocalEml ? undefined : mail.accounts.items.find((a) => a.id === detail?.accountId)?.email}
+              messageId={detail.messageId}
+              source={isLocalEml ? null : refOf(detail)}
+            />
+          {/if}
 
           <div class={["body", mailUsesLightSheet && "light-sheet"]}>
             {#if detail.html.trim() && !showOriginal && !junkImages}

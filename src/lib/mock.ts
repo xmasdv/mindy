@@ -16,6 +16,7 @@ import type {
   FolderRef,
   FolderRole,
   Identity,
+  ImipReplyInput,
   MessageDetail,
   MessagePage,
   MessageRef,
@@ -1265,6 +1266,20 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       if (message.source) {
         checkRef(message.source);
         const original = folderMessages(message.source.accountId, message.source.folder).find((m) => m.uid === message.source?.uid);
+        if (original) original.answered = true;
+        answered = original ? "stored" : "failed";
+      }
+      return { answered } satisfies SendResult;
+    }
+    case "send_imip_reply": {
+      const input = args.input as ImipReplyInput;
+      if (!input.organizerEmail?.trim() || !input.organizerEmail.includes("@")) {
+        throw appError("invalid", "Invalid organizer address", "recipient_invalid");
+      }
+      let answered: SendResult["answered"] = "none";
+      if (input.source) {
+        checkRef(input.source);
+        const original = folderMessages(input.source.accountId, input.source.folder).find((m) => m.uid === input.source?.uid);
         if (original) original.answered = true;
         answered = original ? "stored" : "failed";
       }
