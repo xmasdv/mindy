@@ -1490,4 +1490,37 @@ export const es = {
   "conversation.expandMessage": "Mostrar mensaje",
   "conversation.collapseMessage": "Ocultar mensaje",
   "conversation.loadError": "No se pudo cargar este mensaje: {reason}",
+
+  // Command palette (#291)
+  "palette.title": "Paleta de comandos",
+  "palette.searchLabel": "Filtrar comandos",
+  "palette.placeholder": "Escribe un comando, carpeta o acción…",
+  "palette.resultsLabel": "Comandos coincidentes",
+  "palette.empty": "No hay comandos que coincidan.",
+  "palette.cat.actions": "Acciones",
+  "palette.cat.navigation": "Ir a",
+  "palette.cat.move": "Mover a",
+  "palette.cat.appearance": "Apariencia",
+  "palette.action.toggleTheme": "Alternar tema claro / oscuro",
+  "palette.action.switchLight": "Cambiar a tema claro",
+  "palette.action.switchDark": "Cambiar a tema oscuro",
+  "palette.action.openSettings": "Abrir configuración",
+  "palette.action.addAccount": "Agregar cuenta",
+  "palette.action.goToFolder": "Ir a {folder}",
+  "palette.action.goToAccount": "Abrir {account}",
+  "palette.action.moveTo": "Mover a {folder}",
+  "palette.action.moveSelectedTo": {
+    one: "Mover {count} mensaje a {folder}",
+    other: "Mover {count} mensajes a {folder}",
+  },
+  "palette.hint": "↑↓ Navegar · Enter Ejecutar · Esc Cerrar",
+
+  // Forgotten-attachment detector (#291)
+  "compose.attachmentCheck.section": "Archivos adjuntos",
+  "compose.attachmentCheck.settingLabel": "Avisar si olvidas adjuntar un archivo",
+  "compose.attachmentCheck.settingHint": "Revisa el texto de tu mensaje de forma local antes de enviarlo cuando no hay archivos adjuntos.",
+  "compose.attachmentCheck.title": "¿Olvidaste adjuntar un archivo?",
+  "compose.attachmentCheck.message": "Tu mensaje menciona un archivo adjunto, pero no hay ningún archivo adjunto.",
+  "compose.attachmentCheck.addAttachment": "Adjuntar archivo",
+  "compose.attachmentCheck.sendAnyway": "Enviar de todas formas",
 } as const satisfies Catalogue;

@@ -1493,6 +1493,39 @@ export const en = {
   "conversation.expandMessage": "Show message",
   "conversation.collapseMessage": "Hide message",
   "conversation.loadError": "Could not load this message: {reason}",
+
+  // Command palette (#291)
+  "palette.title": "Command palette",
+  "palette.searchLabel": "Filter commands",
+  "palette.placeholder": "Type a command, folder, or action…",
+  "palette.resultsLabel": "Matching commands",
+  "palette.empty": "No matching commands.",
+  "palette.cat.actions": "Actions",
+  "palette.cat.navigation": "Go to",
+  "palette.cat.move": "Move to",
+  "palette.cat.appearance": "Appearance",
+  "palette.action.toggleTheme": "Toggle light / dark theme",
+  "palette.action.switchLight": "Switch to light theme",
+  "palette.action.switchDark": "Switch to dark theme",
+  "palette.action.openSettings": "Open settings",
+  "palette.action.addAccount": "Add account",
+  "palette.action.goToFolder": "Go to {folder}",
+  "palette.action.goToAccount": "Open {account}",
+  "palette.action.moveTo": "Move to {folder}",
+  "palette.action.moveSelectedTo": {
+    one: "Move {count} message to {folder}",
+    other: "Move {count} messages to {folder}",
+  },
+  "palette.hint": "↑↓ Navigate · Enter Run · Esc Close",
+
+  // Forgotten-attachment detector (#291)
+  "compose.attachmentCheck.section": "Attachments",
+  "compose.attachmentCheck.settingLabel": "Warn about forgotten attachments",
+  "compose.attachmentCheck.settingHint": "Checks your message text locally before sending when no files are attached.",
+  "compose.attachmentCheck.title": "Forgot an attachment?",
+  "compose.attachmentCheck.message": "Your message mentions an attachment, but no files are attached.",
+  "compose.attachmentCheck.addAttachment": "Add attachment",
+  "compose.attachmentCheck.sendAnyway": "Send anyway",
 } as const satisfies Record<string, MessageEntry>;
 
 export type AnyMessageKey = keyof typeof en;

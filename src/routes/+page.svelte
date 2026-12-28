@@ -10,6 +10,7 @@
   import SpecialFoldersDialog from "#lib/components/SpecialFoldersDialog.svelte";
   import Toasts from "#lib/components/Toasts.svelte";
   import Welcome from "#lib/components/Welcome.svelte";
+  import CommandPalette from "#lib/components/CommandPalette.svelte";
   import ShortcutsDialog from "#lib/components/ShortcutsDialog.svelte";
   import { blocksWebViewDefault, matchShortcut } from "#lib/shortcuts";
   import { keyboard } from "#lib/keyboard.svelte";
@@ -259,6 +260,9 @@
       case "help":
         ui.shortcutsOpen = true;
         break;
+      case "commandPalette":
+        ui.paletteOpen = true;
+        break;
       case "toggleSidebar":
         toggleSidebar();
         break;
@@ -342,6 +346,10 @@
 
 {#if ui.shortcutsOpen}
   <ShortcutsDialog onclose={() => (ui.shortcutsOpen = false)} />
+{/if}
+
+{#if ui.paletteOpen}
+  <CommandPalette onclose={() => (ui.paletteOpen = false)} ontoggleSidebar={toggleSidebar} />
 {/if}
 
 <ContactCardHost />

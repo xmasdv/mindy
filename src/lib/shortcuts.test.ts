@@ -21,6 +21,22 @@ describe("matchShortcut", () => {
     expect(matchShortcut(key("f", { ctrlKey: true }), idle, "mindy")?.id).toBe("search");
   });
 
+  it("opens the command palette with Ctrl+Shift+P / Cmd+Shift+P in every preset without clashing with Ctrl+P print", () => {
+    for (const preset of ["mindy", "outlook", "gmail"] as const) {
+      expect(matchShortcut(key("P", { ctrlKey: true, shiftKey: true }), idle, preset)).toEqual({
+        id: "commandPalette",
+        preventDefault: true,
+        run: true,
+      });
+      expect(matchShortcut(key("p", { metaKey: true, shiftKey: true }), idle, preset)).toEqual({
+        id: "commandPalette",
+        preventDefault: true,
+        run: true,
+      });
+      expect(matchShortcut(key("p", { ctrlKey: true }), idle, preset)?.id).toBe("print");
+    }
+  });
+
   it("maps the ctrl shortcuts", () => {
     const ctrl = { ctrlKey: true };
     const cases: [KeyLike, string][] = [
@@ -257,6 +273,6 @@ describe("Ctrl+P prints the open message", () => {
   });
 
   it("does not take Ctrl+Shift+P", () => {
-    expect(matchShortcut(key("p", { ctrlKey: true, shiftKey: true }), idle)).toBeNull();
+    expect(matchShortcut(key("p", { ctrlKey: true, shiftKey: true }), idle)?.id).toBe("commandPalette");
   });
 });

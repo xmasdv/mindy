@@ -175,6 +175,7 @@ class MailStore {
 
   setTaskbarBadge(enabled: boolean) { prefs.setTaskbarBadge(this, enabled); }
   setReading(next: Partial<ReadingSettings>) { prefs.setReading(this, next); }
+  setForgottenAttachmentCheck(enabled: boolean) { prefs.setForgottenAttachmentCheck(this, enabled); }
   setNotificationSound(enabled: boolean) { return prefs.setNotificationSound(this, enabled); }
   setNotifications(enabled: boolean) { return prefs.setNotifications(this, enabled); }
   setConversations(enabled: boolean) { return prefs.setConversations(this, enabled); }
