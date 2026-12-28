@@ -24,6 +24,7 @@ export type ShortcutId =
   | "open"
   | "toggleSidebar"
   | "contacts"
+  | "commandPalette"
   | "help"
   | "print";
 
@@ -73,6 +74,7 @@ const common = {
   send: ["send", "Send message", "Composer", [c("Enter", ctrl)], ["Ctrl+Enter"], true] as Def,
   close: ["closeDialog", "Close message, composer, or dialog", "General", [c("Escape")], ["Esc"]] as Def,
   toggleSidebar: ["toggleSidebar", "Toggle sidebar", "General", [c("\\", ctrl)], ["Ctrl+\\"]] as Def,
+  commandPalette: ["commandPalette", "Command palette", "General", [c("p", { ctrl: true, shift: true })], ["Ctrl+Shift+P"]] as Def,
   help: ["help", "Keyboard shortcuts", "General", [c("/", ctrl), c("?", shift)], ["Ctrl+/", "?"]] as Def,
 };
 
@@ -95,6 +97,7 @@ export const SHORTCUTS: readonly Shortcut[] = build([
   common.send,
   common.close,
   common.toggleSidebar,
+  common.commandPalette,
   common.help,
 ]);
 
@@ -120,6 +123,7 @@ const OUTLOOK: readonly Shortcut[] = build([
   common.send,
   common.close,
   common.toggleSidebar,
+  common.commandPalette,
   common.help,
 ]);
 
@@ -145,6 +149,7 @@ const GMAIL: readonly Shortcut[] = build([
   common.send,
   common.close,
   common.toggleSidebar,
+  common.commandPalette,
   common.help,
 ]);
 

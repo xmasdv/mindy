@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import AddOnReplySettings from "./AddOnReplySettings.svelte";
+  import AttachmentCheckSettings from "./AttachmentCheckSettings.svelte";
   import PhoneCountrySettings from "./PhoneCountrySettings.svelte";
   import SignaturesSettings from "./SignaturesSettings.svelte";
   import IdentitiesSettings from "./IdentitiesSettings.svelte";
@@ -95,6 +96,7 @@
           <NotificationSettings />
         {:else if current === "composing"}
           <div class="stack">
+            <AttachmentCheckSettings />
             <SignaturesSettings />
             <IdentitiesSettings />
             <PhoneCountrySettings />

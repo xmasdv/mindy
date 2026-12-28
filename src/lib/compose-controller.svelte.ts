@@ -17,6 +17,7 @@ import { createHandoffId, type HandoffSendPayload } from "#lib/compose-windows";
 import { takeHandoff, type ComposeHandoff } from "#lib/compose-handoff";
 import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
 import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
+import { detectForgottenAttachment, loadForgottenAttachmentCheck } from "#lib/forgotten-attachment";
 import { toasts } from "#lib/toast.svelte";
 import { t, tp } from "#lib/i18n";
 import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
@@ -61,6 +62,7 @@ export class ComposeController {
   showBcc = $state(false);
   uncertain = $state(false);
   confirmRetry = $state(false);
+  confirmAttachment = $state(false);
   error = $state<string | null>(null);
   /** The To input, bound by the shell so focus can return there. */
   toEl = $state<HTMLInputElement>();
@@ -440,7 +442,7 @@ export class ComposeController {
       await this.closePromise;
       return;
     }
-    if (this.closing || this.confirm !== null || this.confirmRetry || mail.ui.specialDialog !== null) return;
+    if (this.closing || this.confirm !== null || this.confirmRetry || this.confirmAttachment || mail.ui.specialDialog !== null) return;
     if (this.savedKey === null) {
       this.close();
       return;
@@ -555,11 +557,23 @@ export class ComposeController {
     void this.send(true);
   }
 
+  /** The user chose to send anyway after the forgotten-attachment warning. */
+  sendWithoutAttachment() {
+    this.confirmAttachment = false;
+    void this.send(this.uncertain, true);
+  }
+
+  /** The user chose to add an attachment from the forgotten-attachment warning. */
+  attachFromPrompt() {
+    this.confirmAttachment = false;
+    void this.attach();
+  }
+
   /**
    * Send: the composer closes at once. Validation failures stay in the composer. The rest is handed to pending-send.ts,
    * which owns the send from here (the wait for a save in flight, the undo window, delivery) and needs only this snapshot.
    */
-  async send(retryConfirmed = false) {
+  async send(retryConfirmed = false, skipAttachmentCheck = false) {
     if (this.finished || this.closing) return;
     const claimed = this.binding.forAccount(this.draft.accountId);
     if (claimed && isSendPending(claimed)) {
@@ -600,6 +614,18 @@ export class ComposeController {
     if (this.attachmentsStale) {
       this.error = t("compose.error.attachmentsReadback");
       this.autosave.touch();
+      return;
+    }
+    if (
+      !skipAttachmentCheck &&
+      detectForgottenAttachment({
+        html: editor.getHTML(),
+        text: editor.getText(),
+        attachmentCount: this.files.length + this.forwarded.length,
+        enabled: loadForgottenAttachmentCheck(),
+      }) !== null
+    ) {
+      this.confirmAttachment = true;
       return;
     }
     if (this.windowMode && this.options?.onHandoffSend) {
