@@ -263,6 +263,10 @@ since: string | null,
 hasAttachments: boolean, unread: boolean, };
 export type AttachmentInfo = { index: number, filename: string, contentType: string, size: number, };
 export type RemoteImages = "none" | "blocked" | "shown";
+export type CalendarMethod = "request" | "cancel" | "reply" | "publish" | "other";
+export type CalendarRsvpStatus = "accepted" | "tentative" | "declined" | "needsAction";
+export type CalendarPerson = { name: string | null, email: string, status?: CalendarRsvpStatus, };
+export type CalendarInvitation = { uid: string, sequence: number, method: CalendarMethod, summary: string, start: string, end?: string, allDay: boolean, timezone?: string, organizer?: CalendarPerson, attendees: Array<CalendarPerson>, location?: string, description?: string, meetingUrl?: string, };
 export type MessageDetail = { subject: string, from: Array<Address>, to: Array<Address>, cc: Array<Address>, replyTo: Array<Address>, date: string | null, messageId: string | null, references: Array<string>, 
 /**
  * Sanitized HTML, safe to render in the sandboxed reader frame.
@@ -271,7 +275,7 @@ html: string,
 /**
  * Plain-text body, used for quoting replies.
  */
-text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, trackersBlocked: number, seen: boolean, flagged: boolean, senderState: SenderState, 
+text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, trackersBlocked: number, seen: boolean, flagged: boolean, senderState: SenderState, calendarInvitation?: CalendarInvitation, 
 /**
  * Parsed `List-Unsubscribe` / `List-Unsubscribe-Post` metadata, when present.
  */
@@ -309,6 +313,8 @@ draft?: MessageRef | null,
  * send it gets \Answered on the server, bound to its folder generation.
  */
 source?: MessageRef | null, };
+export type ImipResponse = "accepted" | "tentative" | "declined";
+export type ImipReplyInput = { accountId: string, uid: string, sequence: number, summary: string, start: string, end?: string, allDay: boolean, organizerEmail: string, organizerName?: string, response: ImipResponse, inReplyTo?: string, source?: MessageRef | null, };
 export type AnsweredOutcome = "stored" | "failed" | "none";
 export type SendResult = { answered: AnsweredOutcome, };
 export type MoveStatus = "moved" | "copiedOnly" | "markedDeleted" | "removalUnconfirmed" | "failed";
@@ -412,6 +418,7 @@ export type MailChangedEvent = { accountId: string, folder: string, };
 export type WatcherState = "connected" | "idle" | "error";
 export type WatcherStatusEvent = { accountId: string, state: WatcherState, error?: string, };
 export type FolderStatusEvent = { accountId: string, status: FolderStatus, };
+export type RateLimitEvent = { accountId: string, retryAtMs?: number, };
 export type Contact = { 
 /**
  * Mindy id (a UUID). Photos and groups refer to it.

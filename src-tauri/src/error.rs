@@ -475,11 +475,59 @@ impl Serialize for AppError {
     }
 }
 
+/// Extracts the leading bracketed IMAP response code (e.g. `[THROTTLED]` -> `"THROTTLED"`).
+pub(crate) fn extract_imap_response_code(msg: &str) -> Option<&str> {
+    let rest = msg.trim_start().strip_prefix('[')?;
+    let end = rest.find(']')?;
+    rest[..end]
+        .split_whitespace()
+        .next()
+        .filter(|s| !s.is_empty())
+}
+
+/// IMAP response codes that indicate provider rate-limiting or temporary server saturation.
+pub fn is_rate_limit_code(code: &str) -> bool {
+    code.eq_ignore_ascii_case("THROTTLED")
+        || code.eq_ignore_ascii_case("OVERQUOTA")
+        || code.eq_ignore_ascii_case("UNAVAILABLE")
+        || code.eq_ignore_ascii_case("LIMIT")
+        || code.eq_ignore_ascii_case("INUSE")
+        || code.eq_ignore_ascii_case("SERVERBUG")
+}
+
+/// Provider-specific IMAP response text indicating connection or request rate-limiting
+/// (when the server omits a standard response code or wraps it in `[ALERT]`).
+pub fn is_rate_limit_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("too many simultaneous connections")
+        || lower.contains("too many connections")
+        || lower.contains("maximum number of connections")
+        || lower.contains("throttled")
+        || lower.contains("throttling")
+        || lower.contains("rate limit")
+        || lower.contains("rate-limit")
+        || lower.contains("ratelimit")
+        || lower.contains("server busy")
+        || lower.contains("temporarily unavailable")
+        || lower.contains("bandwidth limit")
+}
+
+/// True when an IMAP `NO`/`BAD` response message signals provider throttling or rate-limiting.
+pub fn is_rate_limit_response(msg: &str) -> bool {
+    extract_imap_response_code(msg).is_some_and(is_rate_limit_code) || is_rate_limit_text(msg)
+}
+
 impl From<async_imap::error::Error> for AppError {
     fn from(err: async_imap::error::Error) -> Self {
         use async_imap::error::Error;
         match err {
-            Error::No(msg) | Error::Bad(msg) => AppError::Imap(msg),
+            Error::No(msg) | Error::Bad(msg) => {
+                if is_rate_limit_response(&msg) {
+                    AppError::Busy(msg)
+                } else {
+                    AppError::Imap(msg)
+                }
+            }
             // A lost connection or an unreadable response leaves the stream
             // unusable; only a new session can continue.
             Error::Io(e) => AppError::from(e),
@@ -688,6 +736,34 @@ mod tests {
             assert!(err.is_auth());
             assert_eq!(err.detail().as_deref(), Some(expected));
         }
+    }
+
+    #[test]
+    fn imap_throttling_responses_map_to_busy() {
+        for msg in [
+            "[THROTTLED] Connection throttled (Failure)",
+            "[OVERQUOTA] Bandwidth limits were exceeded (Failure)",
+            "[ALERT] Too many simultaneous connections. (Failure)",
+            "Too many simultaneous connections (Failure)",
+            "[UNAVAILABLE] Temporary server error",
+            "[LIMIT] Connection limit reached",
+            "Server Busy. Request is throttled.",
+            "User is throttled. Rate limit exceeded.",
+            "Too many connections from this IP",
+        ] {
+            let err = AppError::from(ImapError::No(msg.into()));
+            assert!(
+                matches!(err, AppError::Busy(_)),
+                "expected Busy for {msg:?}, got {err:?}"
+            );
+            assert_eq!(err.detail().as_deref(), Some(refused::SERVER_BUSY));
+        }
+
+        // Plain non-throttling refusals stay AppError::Imap.
+        assert!(matches!(
+            AppError::from(ImapError::No("Mailbox does not exist".into())),
+            AppError::Imap(_)
+        ));
     }
 
     #[test]

@@ -12,11 +12,13 @@
     /** `alertdialog` for confirmations that interrupt the user. */
     role?: "dialog" | "alertdialog";
     width?: string;
+    /** Close when clicking directly on the dialog backdrop outside the panel. */
+    dismissOnBackdrop?: boolean;
     /** Escape or the close button asked to close; the owner decides. */
     onrequestclose: () => void;
     children: Snippet;
   }
-  let { label, labelledby, describedby, role = "dialog", width = "480px", onrequestclose, children }: Props = $props();
+  let { label, labelledby, describedby, role = "dialog", width = "480px", dismissOnBackdrop = false, onrequestclose, children }: Props = $props();
 
   let dialog: HTMLDialogElement;
   let unmounting = false;
@@ -80,8 +82,14 @@
     // Browsers may force-close on repeated Escape; keep the owner in control.
     if (!unmounting && !dialog.open) dialog.showModal();
   }
+  function onclick(event: MouseEvent) {
+    if (dismissOnBackdrop && event.target === dialog) {
+      onrequestclose();
+    }
+  }
 </script>
 
-<dialog bind:this={dialog} class="modal" {role} aria-modal="true" aria-label={labelledby ? undefined : label} aria-labelledby={labelledby} aria-describedby={describedby} tabindex="-1" style:width {onkeydown} {oncancel} {onclose}>
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -- native <dialog> backdrop click dismisses when dismissOnBackdrop is enabled; Escape already closes via onkeydown/oncancel -->
+<dialog bind:this={dialog} class="modal" {role} aria-modal="true" aria-label={labelledby ? undefined : label} aria-labelledby={labelledby} aria-describedby={describedby} tabindex="-1" style:width {onclick} {onkeydown} {oncancel} {onclose}>
   {@render children()}
 </dialog>

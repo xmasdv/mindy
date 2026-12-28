@@ -27,6 +27,7 @@
     open: "shortcuts.label.open",
     toggleSidebar: "shortcuts.label.toggleSidebar",
     contacts: "contacts.window.open",
+    commandPalette: "palette.title",
     help: "reader.shortcutsLabel",
   };
   const GROUP_KEYS: Record<ShortcutGroup, MessageKey> = {

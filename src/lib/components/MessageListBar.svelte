@@ -17,6 +17,7 @@
   import { ui } from "#lib/ui.svelte";
   import Icon from "./Icon.svelte";
   import QuickFilters from "./QuickFilters.svelte";
+  import RateLimitBanner from "./RateLimitBanner.svelte";
   import SearchFilters from "./SearchFilters.svelte";
   import SelectionToolbar from "./SelectionToolbar.svelte";
 
@@ -85,6 +86,16 @@
   const listErrorMeta = $derived(getListErrorMeta(mail.list));
   const syncHostPaused = $derived(Boolean(mail.list.syncError) && listErrorMeta?.kind === "host_paused");
   const listHostPaused = $derived(Boolean(mail.list.listError) && listErrorMeta?.kind === "host_paused");
+  const currentAccountRateLimit = $derived(
+    !mail.list.unified && mail.list.current
+      ? (mail.accounts.rateLimited[mail.list.current.accountId] ?? null)
+      : null,
+  );
+  const unifiedRateLimits = $derived(
+    mail.list.unified
+      ? Object.entries(mail.accounts.rateLimited).filter(([, until]) => typeof until === "number" && until > 0)
+      : [],
+  );
   const retryMinutes = $derived(
     primaryFailure && primaryFailure.kind !== "auth" && primaryFailure.retryAfter && primaryFailure.retryAfter > 0
       ? Math.max(1, Math.ceil(primaryFailure.retryAfter / 60))
@@ -285,6 +296,14 @@
 
 <QuickFilters />
 
+{#if currentAccountRateLimit !== null}
+  <RateLimitBanner retryAtMs={currentAccountRateLimit} />
+{/if}
+
+{#each unifiedRateLimits as [accountId, retryAtMs] (accountId)}
+  <RateLimitBanner {retryAtMs} account={accountLabel(accountId) || accountId} />
+{/each}
+
 {#if showUnifiedBanner && primaryFailure}
   <div class={["banner", unifiedHostPausedOnly ? "calm" : "warn"]} role="alert">
     {t("messageList.bar.unifiedFailed")} {mail.list.unifiedFailures
@@ -297,7 +316,7 @@
   </div>
 {/if}
 
-{#if mail.list.syncError}
+{#if mail.list.syncError && !(syncHostPaused && currentAccountRateLimit !== null)}
   {#if syncHostPaused}
     <div class="banner calm" role="status">
       {mail.list.syncError}{#if syncRetryMinutes !== null} · {t("messageList.bar.nextAttemptIn", { minutes: syncRetryMinutes })}{/if}

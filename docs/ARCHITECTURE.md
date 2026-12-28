@@ -159,6 +159,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `reauth_account` | Signs an OAuth account (Google or Microsoft) in again as the same address (`accountId`): the sign-in must be that account, its refresh token is replaced, the pause and cached token are cleared and the watcher restarts. Settings, rules, signatures, identities and the local index are kept |
 | `cancel_sign_in` | Cancels the sign-in in progress (adding an account or signing in again), if any |
 | `auth_paused_accounts` | `string[]`: the ids of the accounts whose credentials were rejected and wait for a sign-in or a retry |
+| `rate_limited_accounts` | `Record<string, number>`: accounts currently rate-limited by their mail provider, mapped to the Unix epoch timestamp (ms) when the real host backoff ends |
 | `reorder_accounts` | Saves the account order used by the sidebar, unified lists and pickers |
 | `remove_account` | Removes the account, its secret, its header index file and its watcher |
 | `set_check_interval` | `accountId, minutes \| null`: how often the account looks for new mail (1, 3, 5, 10 or automatic); restarts its watcher |
@@ -226,6 +227,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `report_spam` | "Report spam" (to Junk, read, `$Junk` when the server allows) / "Not spam" (back to INBOX); returns an optional session undo group id when the server reported `COPYUID` |
 | `undo_move` | `UndoOutcome {restored, skipped, refused?}`: undoes a recent move, archive, junk or Trash action by session `groupId` after verifying destination/source `UIDVALIDITY` and destination UID existence (memory-only `UndoHistory`, cap 10, never guesses) |
 | `send_message` | SMTP send through the account; stores `\Answered` on `message.source` after success and returns `{answered: "stored" \| "failed" \| "none"}`; the copy is appended to Sent except on Gmail and Outlook.com |
+| `send_imip_reply` | Builds an RFC 6047 iMIP `METHOD:REPLY` (`text/plain` + `text/calendar; method=REPLY`) and sends it through the account's SMTP transport; stores `\Answered` on `input.source` when provided and writes nothing to disk |
 | `save_attachment` | Saved path, or `null` if cancelled; the effective name is classified, a risky one is confirmed, and the file is scanned and marked by Windows |
 | `open_attachment` | Stages the attachment in Mindy's temp folder, scans it and opens it with the default app; risky types are refused |
 | `pick_attachments` | `{path, name, size}[]` from the native file picker (empty if cancelled) |

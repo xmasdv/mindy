@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::calendar::CalendarInvitation;
 use crate::error::{AppError, AppResult, invalid};
 pub use crate::message_ref::MessageRef;
 use crate::trusted::SenderState;
@@ -528,6 +529,10 @@ pub struct MessageDetail {
     pub flagged: bool,
     #[serde(default)]
     pub sender_state: SenderState,
+    // Inline calendar invitation parsed from a text/calendar part or .ics attachment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub calendar_invitation: Option<CalendarInvitation>,
     /// Parsed `List-Unsubscribe` / `List-Unsubscribe-Post` metadata, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]

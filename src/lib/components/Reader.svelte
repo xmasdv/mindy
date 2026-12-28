@@ -20,6 +20,7 @@
   import { displayAttachmentName } from "#lib/attachment-risk";
   import { refOf, type AttachmentInfo, type MessageRef } from "#lib/types";
   import ConversationReader from "./ConversationReader.svelte";
+  import CalendarInvitationCard from "./CalendarInvitationCard.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
   import InlineComposer from "./InlineComposer.svelte";
@@ -481,6 +482,16 @@
           {/if}
 
           <TrackerNote count={detail.trackersBlocked} imagesShown={detail.remoteImages === "shown" && !junkImages} />
+
+          {#if detail.calendarInvitation}
+            <CalendarInvitationCard
+              invitation={detail.calendarInvitation}
+              accountId={detail.accountId}
+              accountEmail={mail.accounts.items.find((a) => a.id === detail.accountId)?.email}
+              messageId={detail.messageId}
+              source={refOf(detail)}
+            />
+          {/if}
 
           <div class={["body", mailUsesLightSheet && "light-sheet"]}>
             {#if detail.html.trim() && !showOriginal && !junkImages}

@@ -19,6 +19,8 @@ export class AccountsStore {
   status = $state<Record<string, Record<string, FolderStatus>>>({});
   /** Accounts whose background mail watcher is failing, with the error. */
   watcherErrors = $state<Record<string, string>>({});
+  /** Accounts currently rate-limited by their provider, mapped to retry epoch ms. */
+  rateLimited = $state<Record<string, number>>({});
   /** Addresses learned from loaded messages only, scoped to the account and session. */
   recipientMemory = $state<Record<string, Address[]>>({});
   /** Per-account generation bumped on each folder load and on removal; stale loads are discarded. */
@@ -67,6 +69,7 @@ export class AccountsStore {
     delete this.expanded[accountId];
     delete this.status[accountId];
     delete this.watcherErrors[accountId];
+    delete this.rateLimited[accountId];
     delete this.recipientMemory[accountId];
   }
 }

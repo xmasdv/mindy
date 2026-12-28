@@ -10,6 +10,10 @@ use ts_rs::{Config, TS};
 
 use crate::autodiscover::{Discovered, Source as DiscoverSource};
 use crate::cache::{CachedPage, StoredRow};
+use crate::calendar::{
+    CalendarInvitation, CalendarMethod, CalendarPerson, CalendarRsvpStatus, ImipReplyInput,
+    ImipResponse,
+};
 use crate::commands::contacts::{AddressBook, PhotoInput, VcardExported, VcardVersion};
 use crate::commands::signatures::SavedSignature;
 use crate::contacts::import::{
@@ -53,7 +57,9 @@ use crate::subscriptions::{
 use crate::trusted::SenderState;
 use crate::undo_move::{UndoOutcome, UndoRefusal};
 use crate::unified::{Criterion, UnifiedFailure, UnifiedMessage, UnifiedPage};
-use crate::watch::{ChangedEvent, FolderStatusEvent, NewMailEvent, StatusEvent, WatcherState};
+use crate::watch::{
+    ChangedEvent, FolderStatusEvent, NewMailEvent, RateLimitEvent, StatusEvent, WatcherState,
+};
 
 const HEADER: &str = "\
 // This file is generated from the Rust IPC types by `src-tauri/src/ts_bindings.rs`.
@@ -106,11 +112,17 @@ fn render() -> String {
         export::<SearchFilters>(&cfg),
         export::<AttachmentInfo>(&cfg),
         export::<RemoteImages>(&cfg),
+        export::<CalendarMethod>(&cfg),
+        export::<CalendarRsvpStatus>(&cfg),
+        export::<CalendarPerson>(&cfg),
+        export::<CalendarInvitation>(&cfg),
         export::<MessageDetail>(&cfg),
         // Outgoing mail, drafts, moves and deletes
         export::<AttachmentRef>(&cfg),
         export::<ForwardAttachments>(&cfg),
         export::<OutgoingMessage>(&cfg),
+        export::<ImipResponse>(&cfg),
+        export::<ImipReplyInput>(&cfg),
         export::<AnsweredOutcome>(&cfg),
         export::<SendOutcome>(&cfg),
         export::<MoveStatus>(&cfg),
@@ -155,6 +167,7 @@ fn render() -> String {
         export::<WatcherState>(&cfg),
         export::<StatusEvent>(&cfg),
         export::<FolderStatusEvent>(&cfg),
+        export::<RateLimitEvent>(&cfg),
         // Address book (2.0 #229)
         export::<Contact>(&cfg),
         export::<LabeledValue>(&cfg),
