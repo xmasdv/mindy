@@ -1392,8 +1392,8 @@ impl AppState {
             return Err(auth_paused_error(retryable));
         }
         let slot = self.slot(account_id);
-        let account_id_ref = account.id.as_str();
-        run_bounded(
+        let mut op_host_key: Option<String> = None;
+        let result = run_bounded(
             &*slot,
             limit,
             || {
@@ -1405,23 +1405,22 @@ impl AppState {
             |s| Box::pin(async move { s.session.noop().await.map_err(AppError::from) }),
             |s| {
                 s.last_used = tokio::time::Instant::now();
-                let host_key = s.host_key.clone();
-                let fut = op(&mut s.session, &s.caps);
-                Box::pin(async move {
-                    let res = fut.await;
-                    match &res {
-                        Ok(_) => self.clear_rate_limit_for(account_id_ref, &host_key),
-                        Err(AppError::Busy(_)) => {
-                            self.record_command_rate_limit(account_id_ref, &host_key);
-                        }
-                        Err(_) => {}
-                    }
-                    res
-                })
+                op_host_key = Some(s.host_key.clone());
+                op(&mut s.session, &s.caps)
             },
             replay,
         )
-        .await
+        .await;
+        if let Some(host_key) = op_host_key {
+            match &result {
+                Ok(_) => self.clear_rate_limit_for(&account.id, &host_key),
+                Err(AppError::Busy(_)) if self.guard.rate_limit_wait(&host_key).is_none() => {
+                    self.record_command_rate_limit(&account.id, &host_key);
+                }
+                Err(_) => {}
+            }
+        }
+        result
     }
 }
 
@@ -3024,7 +3023,7 @@ mod tests {
 
     #[tokio::test]
     async fn rate_limit_tracks_real_backoff_emits_updates_and_clears_on_success() {
-        let dir = TempDir::new("state-rate-limit");
+        let dir = TempDir::new();
         let store = AccountStore::new(&dir.0);
         let a = account("a1", "ana@gmail.com");
         let state = AppState::new(store, vec![a], Arc::new(MemoryStore::default()));
