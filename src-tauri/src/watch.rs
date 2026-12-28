@@ -459,6 +459,16 @@ pub(crate) struct FolderStatusEvent {
     status: crate::model::FolderStatus,
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct RateLimitEvent {
+    pub account_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub retry_at_ms: Option<u64>,
+}
+
 /// The running watchers, one task per account. IDLE-capable accounts hold a
 /// dedicated connection; `check_minutes` and non-IDLE accounts poll through
 /// the account's shared cached command session, and no lock is held while a
@@ -678,7 +688,7 @@ async fn wait_for_next_check(
 /// the user triggers a manual retry (`wake`) or the account is edited/removed
 /// (`cancel`).
 fn should_emit_status_error(error: &AppError, quiet: bool) -> bool {
-    !quiet && !matches!(error, AppError::HostPaused { .. })
+    !quiet && !matches!(error, AppError::HostPaused { .. } | AppError::Busy(_))
 }
 
 async fn wait_after_error(
@@ -792,7 +802,12 @@ async fn run(
                     );
                 }
             };
-            let mut on_state = |state: WatchState| emit_status(&app, &account.id, state);
+            let mut on_state = |state: WatchState| {
+                if matches!(state, WatchState::Connected | WatchState::Idle) {
+                    app.state::<AppState>().clear_rate_limited(&account.id);
+                }
+                emit_status(&app, &account.id, state);
+            };
             let emit_status_ev =
                 |app: &AppHandle, account_id: &str, status: crate::model::FolderStatus| {
                     let event = FolderStatusEvent {
@@ -908,6 +923,7 @@ async fn run(
             Ok(Flow::PollOnCommandSession) => {
                 poll_on_command_session = true;
                 attempt = 0;
+                app.state::<AppState>().clear_rate_limited(&account.id);
                 emit_status(&app, &account.id, WatchState::Connected);
                 let stagger = wake_delay_for(&account.id, WAKE_STAGGER_MAX);
                 if !wait_for_next_check(POLL_INTERVAL, stagger, &mut cancel, &mut wake).await {
@@ -917,6 +933,7 @@ async fn run(
             }
             Ok(Flow::Checked) => {
                 attempt = 0;
+                app.state::<AppState>().clear_rate_limited(&account.id);
                 emit_status(&app, &account.id, WatchState::Connected);
                 let stagger = wake_delay_for(&account.id, WAKE_STAGGER_MAX);
                 if !wait_for_next_check(
@@ -936,6 +953,11 @@ async fn run(
                 // only speak up when it keeps happening or cannot recover.
                 let is_auth = e.is_auth();
                 auth_retry_pending = e.is_auth_retryable();
+                if matches!(e, AppError::Busy(_)) {
+                    app.state::<AppState>()
+                        .report_rate_limit_for_account(&account)
+                        .await;
+                }
                 let e_wait = e.retry_after();
                 let quiet = !is_auth && learner.take_dropped();
                 let text = e.to_string();
@@ -3236,6 +3258,10 @@ mod tests {
             wait: Duration::from_secs(120),
         };
         assert!(!should_emit_status_error(&paused, false));
+        assert!(!should_emit_status_error(
+            &AppError::Busy("[THROTTLED] Connection throttled".into()),
+            false
+        ));
         assert!(should_emit_status_error(
             &AppError::HostUnresponsive {
                 wait: Duration::from_secs(120)

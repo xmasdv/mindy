@@ -1206,6 +1206,11 @@ export const es = {
   "messageList.bar.unifiedFailed": "No se pudo conectar con",
   "messageList.bar.checkPassword": "Revisa la contraseña",
   "messageList.bar.nextAttemptIn": "Próximo intento en {minutes} min",
+  "rateLimit.banner": "Tu proveedor de correo está limitando las conexiones temporalmente. {retry}.",
+  "rateLimit.bannerAccount": "{account}: Tu proveedor de correo está limitando las conexiones temporalmente. {retry}.",
+  "rateLimit.retryInSeconds": "Reintentando en {seconds} s",
+  "rateLimit.retryInMinutes": "Reintentando en {minutes} min",
+  "rateLimit.retryingSoon": "Reintentando en breve",
   "messageList.bar.syncFailed": "No se pudo sincronizar con el servidor; se muestran cabeceras guardadas, solo lectura.",
   "messageList.bar.showingLoaded": "Mostrando {shown} de {loaded} cargados · el filtro solo aplica a los mensajes cargados",
   "messageList.bar.results": {

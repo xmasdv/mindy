@@ -699,6 +699,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     case "auth_paused_accounts":
       return [];
+    case "rate_limited_accounts":
+      return {};
     case "reorder_accounts": {
       const ids = args.ids as string[];
       if (new Set(ids).size !== ids.length || ids.some((id) => !accounts.some((a) => a.id === id)) || ids.length !== accounts.length) {

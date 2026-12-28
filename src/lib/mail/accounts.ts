@@ -5,7 +5,8 @@ import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { inOrder } from "../accounts-settings";
 import { isInbox } from "../format";
-import { applyWatcherStatus, type Account, type Address, type Folder, type FolderSnapshot, type FolderStatusEvent, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
+import { applyWatcherStatus, type Account, type Address, type Folder, type FolderSnapshot, type FolderStatusEvent, type RateLimitEvent, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
+import { applyRateLimitEvent } from "../rate-limit";
 import { folderForRole, withRolePrompt } from "../special-folders";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ComposeStore } from "../stores/compose.svelte";
@@ -35,12 +36,16 @@ export interface AccountsContext {
   syncTaskbarBadge(): void;
   askForRole(accountId: string, role: SpecialRole): Promise<boolean>;
   watcherStatus(event: WatcherStatusEvent): void;
+  rateLimitChanged(event: RateLimitEvent): void;
 }
 
 export async function init(s: AccountsContext) {
   await loadAccounts(s);
   void s.ensureSignatures();
   void startMailEvents(s);
+  if (typeof api.rateLimitedAccounts === "function") {
+    void api.rateLimitedAccounts().then((limits) => { s.accounts.rateLimited = limits; }, () => {});
+  }
   void api.getNotificationsEnabled().then((enabled) => (s.prefs.notificationsEnabled = enabled), () => {});
   void api.getNotificationSound().then((enabled) => (s.prefs.notificationSound = enabled), () => {});
   if (typeof api.getListAuthenticityMarker === "function") {
@@ -108,12 +113,18 @@ async function startMailEvents(s: AccountsContext) {
     fresh: (e) => void s.refreshStatus(e.accountId),
     status: (e) => s.watcherStatus(e),
     folderStatus: (e) => folderStatusReceived(s, e),
+    rateLimit: (e) => s.rateLimitChanged(e),
   });
 }
 
 /** A watcher connected or failed; failures show as a warning on the account. */
 export function watcherStatus(s: AccountsContext, event: WatcherStatusEvent) {
   s.accounts.watcherErrors = applyWatcherStatus(s.accounts.watcherErrors, event);
+}
+
+/** An account entered or exited provider rate-limiting (clears after a successful IMAP command). */
+export function rateLimitChanged(s: AccountsContext, event: RateLimitEvent) {
+  s.accounts.rateLimited = applyRateLimitEvent(s.accounts.rateLimited, event);
 }
 
 /** A watcher saw a change: update badges and, when it is on screen, the list. */

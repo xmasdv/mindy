@@ -159,6 +159,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `reauth_account` | Signs an OAuth account (Google or Microsoft) in again as the same address (`accountId`): the sign-in must be that account, its refresh token is replaced, the pause and cached token are cleared and the watcher restarts. Settings, rules, signatures, identities and the local index are kept |
 | `cancel_sign_in` | Cancels the sign-in in progress (adding an account or signing in again), if any |
 | `auth_paused_accounts` | `string[]`: the ids of the accounts whose credentials were rejected and wait for a sign-in or a retry |
+| `rate_limited_accounts` | `Record<string, number>`: accounts currently rate-limited by their mail provider, mapped to the Unix epoch timestamp (ms) when the real host backoff ends |
 | `reorder_accounts` | Saves the account order used by the sidebar, unified lists and pickers |
 | `remove_account` | Removes the account, its secret, its header index file and its watcher |
 | `set_check_interval` | `accountId, minutes \| null`: how often the account looks for new mail (1, 3, 5, 10 or automatic); restarts its watcher |

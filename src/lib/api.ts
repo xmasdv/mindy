@@ -44,6 +44,7 @@ import type {
   MessagePage,
   CachedPage,
   NewMailEvent,
+  RateLimitEvent,
   WatcherStatusEvent,
   NewPasswordAccount,
   AccountUpdateInput,
@@ -140,6 +141,8 @@ export const api = {
   cancelSignIn: () => call<null>("cancel_sign_in"),
   /** The ids of the accounts whose credentials were rejected and wait for a sign-in or a retry. */
   authPausedAccounts: () => call<string[]>("auth_paused_accounts"),
+  /** Accounts currently rate-limited by their provider, mapped to retry epoch ms. */
+  rateLimitedAccounts: () => call<Record<string, number>>("rate_limited_accounts"),
   /** `ids` must list every account once, in the new order. */
   reorderAccounts: (ids: string[]) => call<Account[]>("reorder_accounts", { ids }),
   removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),
@@ -333,6 +336,7 @@ export async function onMailEvents(handlers: {
   fresh: (event: NewMailEvent) => void;
   status?: (event: WatcherStatusEvent) => void;
   folderStatus?: (event: FolderStatusEvent) => void;
+  rateLimit?: (event: RateLimitEvent) => void;
 }): Promise<() => void> {
   if (!isTauri) return () => {};
   const offs = await Promise.all([
@@ -340,6 +344,7 @@ export async function onMailEvents(handlers: {
     listen<NewMailEvent>("mail:new", (e) => handlers.fresh(e.payload)),
     listen<WatcherStatusEvent>("watcher:status", (e) => handlers.status?.(e.payload)),
     listen<FolderStatusEvent>("mail:folder-status", (e) => handlers.folderStatus?.(e.payload)),
+    listen<RateLimitEvent>("mail:rate-limit", (e) => handlers.rateLimit?.(e.payload)),
   ]);
   return () => offs.forEach((off) => off());
 }

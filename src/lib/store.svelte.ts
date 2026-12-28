@@ -30,6 +30,7 @@ import type {
   SpecialFolders,
   SpecialRole,
   DraftRef,
+  RateLimitEvent,
   WatcherStatusEvent,
 } from "./types";
 import * as accounts from "./mail/accounts";
@@ -149,6 +150,7 @@ class MailStore {
   refreshStatus(accountId: string, paths?: string[]) { return accounts.refreshStatus(this, accountId, paths); }
   rememberRecipients(accountId: string, messages: Parameters<typeof accounts.rememberRecipients>[2]) { accounts.rememberRecipients(this, accountId, messages); }
   watcherStatus(event: WatcherStatusEvent) { accounts.watcherStatus(this, event); }
+  rateLimitChanged(event: RateLimitEvent) { accounts.rateLimitChanged(this, event); }
   loadAccounts() { return accounts.loadAccounts(this); }
   expandAndOpenInbox(accountId: string) { return accounts.expandAndOpenInbox(this, accountId); }
   loadFolders(accountId: string) { return accounts.loadFolders(this, accountId); }

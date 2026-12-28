@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 
 use crate::error::{AppError, AppResult, NetCause, invalid, sign_in};
 use crate::host_guard::{
-    HostGuard, Priority, SessionPermit, host_connection_cap, host_paused_error,
+    HostGuard, Outcome, Priority, SessionPermit, host_connection_cap, host_paused_error,
 };
 use crate::imap::{self, Capabilities, Credential, ImapSession, Stream};
 use crate::keychain::SecretStore;
@@ -175,6 +175,16 @@ impl Keepalive {
 }
 
 type SessionSlot = Arc<Mutex<Option<TimedSession<ImapSession>>>>;
+type RateLimitListener = Arc<dyn Fn(&str, Option<u64>) + Send + Sync>;
+
+fn retry_at_ms(wait: Duration) -> u64 {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let wait_ms = wait.as_millis();
+    u64::try_from(now_ms.saturating_add(wait_ms)).unwrap_or(u64::MAX)
+}
 
 pub struct AppState {
     store: AccountStore,
@@ -199,6 +209,11 @@ pub struct AppState {
     /// bare-NO password rejection (`true`, so the watcher may re-probe on a
     /// slow 5/15/60-min backoff) or an explicit auth failure (`false`, parked).
     auth_paused: std::sync::Mutex<HashMap<String, bool>>,
+    /// Accounts currently throttled/rate-limited by their provider, mapped to the
+    /// Unix epoch timestamp (milliseconds) when the real HostGuard backoff ends.
+    rate_limited: std::sync::Mutex<HashMap<String, u64>>,
+    /// Optional listener notified when an account enters or exits rate-limiting.
+    rate_limit_listener: std::sync::Mutex<Option<RateLimitListener>>,
     /// Cancels the sign-in in progress (the sender of its receiver).
     sign_in_cancel: std::sync::Mutex<Option<tokio::sync::watch::Sender<bool>>>,
 }
@@ -344,8 +359,72 @@ impl AppState {
             guard: HostGuard::default(),
             folders: Default::default(),
             auth_paused: Default::default(),
+            rate_limited: Default::default(),
+            rate_limit_listener: Default::default(),
             sign_in_cancel: Default::default(),
         }
+    }
+
+    pub fn set_rate_limit_listener(
+        &self,
+        listener: impl Fn(&str, Option<u64>) + Send + Sync + 'static,
+    ) {
+        *lock(&self.rate_limit_listener) = Some(Arc::new(listener));
+    }
+
+    fn notify_rate_limit(&self, account_id: &str, retry_at: Option<u64>) {
+        let listener = lock(&self.rate_limit_listener).clone();
+        if let Some(listener) = listener {
+            listener(account_id, retry_at);
+        }
+    }
+
+    pub fn rate_limit_until(&self, account_id: &str) -> Option<u64> {
+        lock(&self.rate_limited).get(account_id).copied()
+    }
+
+    pub fn rate_limited_accounts(&self) -> HashMap<String, u64> {
+        lock(&self.rate_limited).clone()
+    }
+
+    pub fn set_rate_limited(&self, account_id: &str, wait: Duration) -> u64 {
+        let until = retry_at_ms(wait);
+        lock(&self.rate_limited).insert(account_id.to_owned(), until);
+        self.notify_rate_limit(account_id, Some(until));
+        until
+    }
+
+    pub fn clear_rate_limited(&self, account_id: &str) {
+        if lock(&self.rate_limited).remove(account_id).is_some() {
+            self.notify_rate_limit(account_id, None);
+        }
+    }
+
+    /// Records a throttling response observed on an already-open session and
+    /// updates both the shared [`HostGuard`] backoff and the account's cooldown.
+    pub fn record_command_rate_limit(&self, account_id: &str, host_key: &str) -> u64 {
+        let wait = self.guard.report_rate_limit(host_key);
+        self.set_rate_limited(account_id, wait)
+    }
+
+    /// Clears the account's rate-limit state (and the host's rate-limit backoff,
+    /// if active) after a successful IMAP command.
+    pub fn clear_rate_limit_for(&self, account_id: &str, host_key: &str) {
+        if self.guard.rate_limit_wait(host_key).is_some() {
+            self.guard.report(host_key, Outcome::Reached);
+        }
+        self.clear_rate_limited(account_id);
+    }
+
+    /// Records a throttling response for `account` (for example from a dedicated
+    /// watcher session), reusing the active [`HostGuard`] backoff if already set.
+    pub async fn report_rate_limit_for_account(&self, account: &Account) -> u64 {
+        let key = Self::host_key(&account.imap.host, account.imap.port).await;
+        let wait = self
+            .guard
+            .rate_limit_wait(&key)
+            .unwrap_or_else(|| self.guard.report_rate_limit(&key));
+        self.set_rate_limited(&account.id, wait)
     }
 
     pub fn is_auth_paused(&self, account_id: &str) -> bool {
@@ -703,6 +782,7 @@ impl AppState {
             }
         }
         self.clear_auth_paused(account_id);
+        self.clear_rate_limited(account_id);
         self.drop_connections(account_id).await;
         Ok(())
     }
@@ -725,6 +805,7 @@ impl AppState {
         self.secret_store
             .set(&account.secret_key(), refresh_token)?;
         self.clear_auth_paused(account_id);
+        self.clear_rate_limited(account_id);
         self.drop_connections(account_id).await;
         Ok(())
     }
@@ -1180,6 +1261,7 @@ impl AppState {
         match result {
             Ok((session, caps)) => {
                 self.clear_auth_paused(&account.id);
+                self.clear_rate_limited(&account.id);
                 Ok(PermittedSession {
                     session,
                     caps,
@@ -1188,6 +1270,11 @@ impl AppState {
                 })
             }
             Err(err) => {
+                if matches!(err, AppError::Busy(_) | AppError::HostPaused { .. })
+                    && let Some(wait) = self.guard.rate_limit_wait(&key)
+                {
+                    self.set_rate_limited(&account.id, wait);
+                }
                 if err.is_auth() {
                     // A rejected access token must not be reused.
                     if pause_on_auth {
@@ -1305,7 +1392,8 @@ impl AppState {
             return Err(auth_paused_error(retryable));
         }
         let slot = self.slot(account_id);
-        run_bounded(
+        let mut op_host_key: Option<String> = None;
+        let result = run_bounded(
             &*slot,
             limit,
             || {
@@ -1317,11 +1405,22 @@ impl AppState {
             |s| Box::pin(async move { s.session.noop().await.map_err(AppError::from) }),
             |s| {
                 s.last_used = tokio::time::Instant::now();
+                op_host_key = Some(s.host_key.clone());
                 op(&mut s.session, &s.caps)
             },
             replay,
         )
-        .await
+        .await;
+        if let Some(host_key) = op_host_key {
+            match &result {
+                Ok(_) => self.clear_rate_limit_for(&account.id, &host_key),
+                Err(AppError::Busy(_)) if self.guard.rate_limit_wait(&host_key).is_none() => {
+                    self.record_command_rate_limit(&account.id, &host_key);
+                }
+                Err(_) => {}
+            }
+        }
+        result
     }
 }
 
@@ -2920,5 +3019,34 @@ mod tests {
             state.is_auth_paused("g1"),
             "rejected fresh token must pause the account"
         );
+    }
+
+    #[tokio::test]
+    async fn rate_limit_tracks_real_backoff_emits_updates_and_clears_on_success() {
+        let dir = TempDir::new();
+        let store = AccountStore::new(&dir.0);
+        let a = account("a1", "ana@gmail.com");
+        let state = AppState::new(store, vec![a], Arc::new(MemoryStore::default()));
+
+        let events = Arc::new(std::sync::Mutex::new(Vec::<(String, Option<u64>)>::new()));
+        let sink = Arc::clone(&events);
+        state.set_rate_limit_listener(move |id, until| {
+            sink.lock().unwrap().push((id.to_string(), until));
+        });
+
+        let first_until = state.record_command_rate_limit("a1", "imap.gmail.com:993");
+        assert_eq!(state.rate_limit_until("a1"), Some(first_until));
+        assert!(state.guard.rate_limit_wait("imap.gmail.com:993").is_some());
+
+        // Successful IMAP command clears both the account's rate-limit banner state
+        // and the host's rate-limit backoff.
+        state.clear_rate_limit_for("a1", "imap.gmail.com:993");
+        assert_eq!(state.rate_limit_until("a1"), None);
+        assert_eq!(state.guard.rate_limit_wait("imap.gmail.com:993"), None);
+
+        let recorded = events.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0], ("a1".to_string(), Some(first_until)));
+        assert_eq!(recorded[1], ("a1".to_string(), None));
     }
 }

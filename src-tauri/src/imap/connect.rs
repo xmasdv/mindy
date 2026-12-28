@@ -7,7 +7,9 @@ use tokio_rustls::client::TlsStream;
 
 use super::peek::{PeekHandle, PeekStream};
 use super::{Capabilities, Credential, ImapSession, read_capabilities};
-use crate::error::{AppError, AppResult, NetCause, invalid, sign_in};
+use crate::error::{
+    AppError, AppResult, NetCause, extract_imap_response_code, invalid, is_rate_limit_text, sign_in,
+};
 use crate::model::{Account, AuthMethod, Security};
 
 /// The XOAUTH2 response: the token on the first challenge, then an empty response.
@@ -272,15 +274,6 @@ pub(super) fn check_greeting(
     }
 }
 
-fn extract_response_code(msg: &str) -> Option<&str> {
-    let rest = msg.trim_start().strip_prefix('[')?;
-    let end = rest.find(']')?;
-    rest[..end]
-        .split_whitespace()
-        .next()
-        .filter(|s| !s.is_empty())
-}
-
 fn captured_response_code(captured: &str) -> Option<&str> {
     for line in captured.lines().rev() {
         let trimmed = line.trim();
@@ -297,7 +290,7 @@ fn captured_response_code(captured: &str) -> Option<&str> {
             continue;
         };
         if status.eq_ignore_ascii_case("NO") || status.eq_ignore_ascii_case("BAD") {
-            return extract_response_code(after_status);
+            return extract_imap_response_code(after_status);
         }
     }
     None
@@ -311,7 +304,7 @@ fn classify_response_message(
 ) -> (AppError, &'static str, &'static str) {
     let code = captured
         .and_then(captured_response_code)
-        .or_else(|| extract_response_code(&msg));
+        .or_else(|| extract_imap_response_code(&msg));
     if let Some(code) = code {
         if code.eq_ignore_ascii_case("AUTHENTICATIONFAILED") {
             return (AppError::Auth(msg), "auth", "AUTHENTICATIONFAILED");
@@ -328,6 +321,12 @@ fn classify_response_message(
         if code.eq_ignore_ascii_case("CONTACTADMIN") {
             return (AppError::Auth(msg), "auth", "CONTACTADMIN");
         }
+        if code.eq_ignore_ascii_case("THROTTLED") {
+            return (AppError::Busy(msg), "busy", "THROTTLED");
+        }
+        if code.eq_ignore_ascii_case("OVERQUOTA") {
+            return (AppError::Busy(msg), "busy", "OVERQUOTA");
+        }
         if code.eq_ignore_ascii_case("UNAVAILABLE") {
             return (AppError::Busy(msg), "busy", "UNAVAILABLE");
         }
@@ -343,6 +342,9 @@ fn classify_response_message(
         if code.eq_ignore_ascii_case("CLOSED") {
             return (AppError::network(NetCause::Reset, msg), "network", "CLOSED");
         }
+    }
+    if is_rate_limit_text(&msg) || captured.is_some_and(is_rate_limit_text) {
+        return (AppError::Busy(msg), "busy", "THROTTLED");
     }
     if is_no {
         let err = if is_password {
@@ -605,6 +607,50 @@ mod tests {
         assert!(!err.is_auth(), "{err}");
         assert!(matches!(err, AppError::Network(_)), "{err:?}");
         assert_eq!((kind, code), ("network", "PARSE"));
+    }
+
+    #[tokio::test]
+    async fn login_classifies_provider_throttling_signals_as_busy() {
+        let pw = Credential::Password("secret".into());
+        let bearer = Credential::Bearer("gm-token".into());
+
+        for (reply, cred, expected_code) in [
+            (
+                "NO [THROTTLED] Connection throttled (Failure)",
+                &bearer,
+                "THROTTLED",
+            ),
+            (
+                "NO [OVERQUOTA] Bandwidth limits were exceeded (Failure)",
+                &bearer,
+                "OVERQUOTA",
+            ),
+            (
+                "NO [ALERT] Too many simultaneous connections. (Failure)",
+                &bearer,
+                "THROTTLED",
+            ),
+            ("NO [LIMIT] Too many connections", &pw, "LIMIT"),
+            (
+                "NO Server Busy. Request is throttled.",
+                &bearer,
+                "THROTTLED",
+            ),
+            (
+                "NO [UNAVAILABLE] Temporarily unavailable",
+                &pw,
+                "UNAVAILABLE",
+            ),
+        ] {
+            let (err, kind, code) = run_login_reply(reply, cred).await;
+            assert!(!err.is_auth(), "reply {reply:?} should not be auth: {err}");
+            assert!(
+                matches!(err, AppError::Busy(_)),
+                "reply {reply:?} expected Busy, got {err:?}"
+            );
+            assert_eq!(kind, "busy", "reply {reply:?}");
+            assert_eq!(code, expected_code, "reply {reply:?}");
+        }
     }
 
     #[tokio::test]

@@ -337,6 +337,15 @@ pub async fn auth_paused_accounts(state: State<'_, AppState>) -> AppResult<Vec<S
         .collect())
 }
 
+/// Accounts currently rate-limited by their mail provider, mapped to the Unix
+/// epoch timestamp (milliseconds) when the real HostGuard backoff ends.
+#[tauri::command]
+pub async fn rate_limited_accounts(
+    state: State<'_, AppState>,
+) -> AppResult<std::collections::HashMap<String, u64>> {
+    Ok(state.rate_limited_accounts())
+}
+
 /// Chooses how often an account looks for new mail (`None` = automatic,
 /// instant) and restarts its watcher so the change applies immediately.
 #[tauri::command]
