@@ -163,10 +163,11 @@ pub fn extract_from_message(message: &mail_parser::Message<'_>) -> Option<Calend
     }
     // Pass 2: `.ics` attachments (e.g. `application/ics` or `application/octet-stream`).
     for part in &message.parts {
-        if !is_calendar_mime(part) && is_ics_attachment(part) {
-            if let Some(inv) = parse_ics_bytes(part.contents(), None) {
-                return Some(inv);
-            }
+        if !is_calendar_mime(part)
+            && is_ics_attachment(part)
+            && let Some(inv) = parse_ics_bytes(part.contents(), None)
+        {
+            return Some(inv);
         }
     }
     None
@@ -275,7 +276,12 @@ fn parse_ics_str(
     let mut in_vevent_done = false;
 
     for raw_line in lines {
-        let Some((name, params, value)) = parse_content_line(&raw_line) else {
+        let Some(ContentLine {
+            name,
+            params,
+            value,
+        }) = parse_content_line(&raw_line)
+        else {
             continue;
         };
         if name == "BEGIN" {
@@ -338,13 +344,13 @@ fn parse_ics_str(
                 }
             }
             "ATTENDEE" => {
-                if attendees.len() < MAX_ATTENDEES {
-                    if let Some(person) = parse_person(&value, &params, true) {
-                        let key = person.email.to_ascii_lowercase();
-                        if !seen_attendees.contains(&key) {
-                            seen_attendees.push(key);
-                            attendees.push(person);
-                        }
+                if attendees.len() < MAX_ATTENDEES
+                    && let Some(person) = parse_person(&value, &params, true)
+                {
+                    let key = person.email.to_ascii_lowercase();
+                    if !seen_attendees.contains(&key) {
+                        seen_attendees.push(key);
+                        attendees.push(person);
                     }
                 }
             }
@@ -362,25 +368,17 @@ fn parse_ics_str(
                     description = Some(truncate_chars(trimmed, MAX_DESCRIPTION_CHARS));
                 }
             }
-            "CONFERENCE" => {
-                if conference_url.is_none() {
-                    conference_url = validate_safe_meeting_url(&value);
-                }
+            "CONFERENCE" if conference_url.is_none() => {
+                conference_url = validate_safe_meeting_url(&value);
             }
-            "X-GOOGLE-CONFERENCE" => {
-                if google_conf_url.is_none() {
-                    google_conf_url = validate_safe_meeting_url(&value);
-                }
+            "X-GOOGLE-CONFERENCE" if google_conf_url.is_none() => {
+                google_conf_url = validate_safe_meeting_url(&value);
             }
-            "X-MICROSOFT-SKYPETEAMSMEETINGURL" => {
-                if teams_url.is_none() {
-                    teams_url = validate_safe_meeting_url(&value);
-                }
+            "X-MICROSOFT-SKYPETEAMSMEETINGURL" if teams_url.is_none() => {
+                teams_url = validate_safe_meeting_url(&value);
             }
-            "URL" => {
-                if event_url.is_none() {
-                    event_url = validate_safe_meeting_url(&value);
-                }
+            "URL" if event_url.is_none() => {
+                event_url = validate_safe_meeting_url(&value);
             }
             _ => {}
         }
@@ -423,11 +421,11 @@ fn unfold_lines(input: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in input.lines() {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
-        if let Some(rest) = line.strip_prefix(' ').or_else(|| line.strip_prefix('\t')) {
-            if let Some(last) = out.last_mut() {
-                last.push_str(rest);
-                continue;
-            }
+        if let Some(rest) = line.strip_prefix(' ').or_else(|| line.strip_prefix('\t'))
+            && let Some(last) = out.last_mut()
+        {
+            last.push_str(rest);
+            continue;
         }
         if out.len() >= MAX_ICS_LINES {
             break;
@@ -439,7 +437,13 @@ fn unfold_lines(input: &str) -> Vec<String> {
     out
 }
 
-fn parse_content_line(line: &str) -> Option<(String, Vec<(String, String)>, String)> {
+struct ContentLine {
+    name: String,
+    params: Vec<(String, String)>,
+    value: String,
+}
+
+fn parse_content_line(line: &str) -> Option<ContentLine> {
     let mut in_quotes = false;
     let mut colon_idx = None;
     for (i, ch) in line.char_indices() {
@@ -486,7 +490,11 @@ fn parse_content_line(line: &str) -> Option<(String, Vec<(String, String)>, Stri
             params.push((key, val));
         }
     }
-    Some((name, params, value))
+    Some(ContentLine {
+        name,
+        params,
+        value,
+    })
 }
 
 fn param_value<'a>(params: &'a [(String, String)], key: &str) -> Option<&'a str> {
@@ -698,7 +706,7 @@ pub fn validate_safe_meeting_url(raw: &str) -> Option<String> {
     let trimmed = raw
         .trim()
         .trim_start_matches('<')
-        .trim_end_matches(|c: char| matches!(c, '>' | ')' | ']' | ',' | '.' | ';'));
+        .trim_end_matches(['>', ')', ']', ',', '.', ';']);
     let parsed = Url::parse(trimmed).ok()?;
     if parsed.scheme() != "https" {
         return None;
@@ -826,10 +834,10 @@ pub fn build_imip_reply_ics(
         format!("DTSTART{start_param}:{start_val}"),
     ];
 
-    if let Some(end_iso) = input.end.as_deref() {
-        if let Some((end_param, end_val)) = format_iso_for_ics(end_iso, input.all_day) {
-            lines.push(format!("DTEND{end_param}:{end_val}"));
-        }
+    if let Some(end_iso) = input.end.as_deref()
+        && let Some((end_param, end_val)) = format_iso_for_ics(end_iso, input.all_day)
+    {
+        lines.push(format!("DTEND{end_param}:{end_val}"));
     }
 
     let summary = input.summary.trim();
@@ -952,7 +960,7 @@ fn build_imip_reply_message_at(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let bracketed = format!("<{}>", id.trim_matches(|c| c == '<' || c == '>'));
+        let bracketed = format!("<{}>", id.trim_matches(['<', '>']));
         builder = builder.in_reply_to(bracketed);
     }
 
