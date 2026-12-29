@@ -3,9 +3,15 @@
   import { theme } from "#lib/theme.svelte";
   import { THEME_LABEL_KEYS, THEMES, type Scheme, type ThemePref } from "#lib/themes";
   import Card from "./settings/Card.svelte";
+  import { view, type Density } from "#lib/view.svelte";
   import Row from "./settings/Row.svelte";
+  import Segmented from "./settings/Segmented.svelte";
   import Switch from "./settings/Switch.svelte";
-  import ViewSettings from "./ViewSettings.svelte";
+
+  const densities = $derived<{ value: Density; label: string }[]>([
+    { value: "comfortable", label: t("view.density.comfortable") },
+    { value: "compact", label: t("view.density.compact") },
+  ]);
 
   // One swatch card per registry entry, plus "System" (the plain light and dark themes side by side).
   // A swatch scopes its theme to its own element (data-theme + data-palette) and reads that theme's tokens.
@@ -50,7 +56,9 @@
   >
     <Switch checked={theme.darkMessages} onchange={(v) => theme.setDarkMessages(v)} />
   </Row>
-  <ViewSettings />
+  <Row label={t("view.densityLabel")} hint={t("view.densityHint")}>
+    <Segmented options={densities} name="density" label={t("view.densityAria")} value={view.density} onchange={(d) => view.setDensity(d)} />
+  </Row>
 </Card>
 
 <style>

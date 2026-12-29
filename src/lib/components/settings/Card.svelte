@@ -5,7 +5,7 @@
 </script>
 
 {#if title}<SectionHeader {title} />{/if}
-<div class="card">{@render children()}</div>
+<div class="card settings-card">{@render children()}</div>
 
 <style>
   .card {
@@ -14,6 +14,9 @@
     background: var(--surface-raised);
     box-shadow: var(--card-shadow);
     overflow: hidden;
+  }
+  :global(.settings-card) + .card {
+    margin-top: var(--space-4);
   }
   .card > :global(* + *) {
     border-top: 1px solid var(--border-subtle);

@@ -2,7 +2,7 @@
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it, vi } from "vitest";
-import { QuotedOriginal, RawSignatureBlock, SignatureBlock, applySignature, composeHtml, hasQuotedOriginal, inlineImageBytes, injectRawSignatures, removeQuotedOriginal, sanitizePastedHtml, wrapEditorGetHTML } from "./extensions";
+import { QuotedOriginal, RawSignatureBlock, SignatureBlock, applySignature, blankClickSelection, composeHtml, hasQuotedOriginal, inlineImageBytes, injectRawSignatures, removeQuotedOriginal, sanitizePastedHtml, wrapEditorGetHTML } from "./extensions";
 import type { Signature } from "#lib/types";
 
 function createEditor(content: string, signatures: Signature[] = []): Editor {
@@ -22,6 +22,33 @@ function createEditor(content: string, signatures: Signature[] = []): Editor {
     resolve,
   );
 }
+
+describe("blankClickSelection", () => {
+  const sig = '<div data-mindy-signature="s1"><p>Ada</p></div>';
+
+  it("goes to the end of the author's text when the message ends with the signature", () => {
+    for (const tail of ["", "<p></p>"]) {
+      const ed = createEditor(`<p>Hello</p>${sig}${tail}`);
+      expect(blankClickSelection(ed.state.doc)?.head).toBe(6);
+      ed.destroy();
+    }
+  });
+
+  it("looks past the quoted original only while it is hidden", () => {
+    const ed = createEditor(`<p>Hello</p>${sig}<div data-mindy-quote=""><p>Old</p></div>`);
+    expect(blankClickSelection(ed.state.doc)).toBeNull();
+    expect(blankClickSelection(ed.state.doc, true)?.head).toBe(6);
+    ed.destroy();
+  });
+
+  it("leaves the click alone without a signature at the end, or without text before it", () => {
+    for (const html of ["<p>Hello</p>", `${sig}<p>After</p>`, sig]) {
+      const ed = createEditor(html);
+      expect(blankClickSelection(ed.state.doc)).toBeNull();
+      ed.destroy();
+    }
+  });
+});
 
 describe("quotedOriginal helpers", () => {
   it("detects and removes quotedOriginal, leaving no data-mindy-quote, and supports undo", () => {

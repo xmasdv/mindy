@@ -35,8 +35,8 @@
   } as const;
 
   const BADGE_KEYS = {
-    windows: { label: "general.taskbarBadge", hint: "general.taskbarBadgeHint" },
-    macos: { label: "general.taskbarBadgeMac", hint: "general.taskbarBadgeHintMac" },
+    windows: "general.taskbarBadge",
+    macos: "general.taskbarBadgeMac",
   } as const;
 
   let settings = $state<GeneralSettings | null>(null);
@@ -75,7 +75,7 @@
     <Switch checked={settings?.keepInTray ?? true} disabled={!settings || busy} onchange={(v) => change("keepInTray", v, api.setKeepInTray)} />
   </Row>
   {#if os !== "linux"}
-    <Row interactive label={t(BADGE_KEYS[os].label)} hint={t(BADGE_KEYS[os].hint)}>
+    <Row interactive label={t(BADGE_KEYS[os])}>
       <Switch checked={mail.prefs.taskbarBadge} onchange={(v) => mail.setTaskbarBadge(v)} />
     </Row>
   {/if}
@@ -92,10 +92,7 @@
       onchange={(v) => keyboard.set(parsePreset(v))}
     />
   </Row>
-  <Row label={t("welcome.language")} hint={t("general.languageHint")}>
+  <Row label={t("welcome.language")}>
     <ThemedSelect variant="field" label={t("welcome.language")} value={currentLocale()} options={LOCALE_OPTIONS} onchange={(v) => setLocale(v as "en" | "es-419")} />
   </Row>
 </Card>
-
-<style>
-</style>

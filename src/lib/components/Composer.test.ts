@@ -246,6 +246,14 @@ describe("inline reply in the reader", () => {
     await user.keyboard("{Escape}");
     await vi.waitFor(() => expect(mail.composer.draft).toBeNull(), { timeout: 3000 });
   });
+
+  it("Escape in the body closes the reply although the editor marks the key as handled", async () => {
+    const { region } = await reply();
+    const body = await within(region).findByRole("textbox", { name: "Message body" });
+    body.addEventListener("keydown", (e) => e.preventDefault());
+    await fireEvent.keyDown(body, { key: "Escape" });
+    await vi.waitFor(() => expect(mail.composer.draft).toBeNull(), { timeout: 3000 });
+  });
 });
 
 describe("reader attachment chips", () => {
@@ -315,6 +323,17 @@ describe("instant send: the composer closes at once and the send runs in the bac
     finish();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("plain Enter in To or Subject never sends", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const { dialog, isClosed } = await openModal();
+    // fireEvent returns false when the default action (submitting the form) was prevented.
+    expect(await fireEvent.keyDown(subjectOf(dialog), { key: "Enter" })).toBe(false);
+    expect(await fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "To", hidden: true }), { key: "Enter" })).toBe(false);
+    expect(isClosed()).toBe(false);
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("S1: an invalid recipient keeps the composer open and names the address; nothing is sent", async () => {
@@ -821,7 +840,7 @@ describe("composer Tab path and quoted original removal", () => {
     const picker = within(dialog).getByRole("button", { name: /Signature/ });
     expect(picker.textContent).toContain("No signature");
     await user.click(picker);
-    expect(await screen.findByRole("option", { name: "No signatures saved (Settings → Composing)" })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "No signatures saved (Settings → Signatures and identities)" })).toBeTruthy();
     await user.keyboard("{Escape}");
 
     window.dispatchEvent(new Event("focus"));

@@ -225,24 +225,24 @@ If sending reports an error, delivery may still have succeeded. Check your Sent 
 
 ## Signatures
 
-Open **Settings → Composing**.
+Open **Settings → Signatures and identities**.
 
 1. Choose **New signature**, give it a **name** and compose its content in the **Visual** rich-text editor (or switch to **HTML** to paste or edit raw HTML such as table layouts; pasting HTML markup—including HTML copied from syntax-highlighted code blocks—into the visual editor switches to HTML mode automatically, and **Visual** stays disabled while the HTML uses table/style layouts or remote images), then **Done**. Click any signature card (or its actions menu) to edit, duplicate, or delete it.
 2. Under **Default signature per account**, pick which signature each account adds to new messages and replies (or **No signature**).
-3. In the composer, use the **Signature** picker to switch or remove the signature for that message (or see when no signatures are saved yet; open compose windows refresh their signature list when they regain focus and remove the active signature if it was deleted). Signatures created with HTML layouts (tables or inline styles) are inserted as a single block that cannot be edited inside the message—edit them in **Settings → Composing** instead.
+3. In the composer, use the **Signature** picker to switch or remove the signature for that message (or see when no signatures are saved yet; open compose windows refresh their signature list when they regain focus and remove the active signature if it was deleted). Signatures created with HTML layouts (tables or inline styles) are inserted as a single block that cannot be edited inside the message—edit them in **Settings → Signatures and identities** instead.
 
 **Images in signatures.** Mindy makes signature images travel inside the message, so the recipient's mail client does not have to load them from the web (and does not block them):
 
 - When you save a signature, any image it points to on the web (a logo pasted from a website or an imported HTML signature) is downloaded **once**, optimized and stored in the signature. Sending never downloads anything again. If an image cannot be downloaded, it stays as a link and the rest of the signature saves normally. Mindy only displays signature images that are saved inside the signature; if an image could not be saved, Mindy shows a notice in its place instead of loading it from the internet, with a **Replace from file** button beside each failed URL in HTML mode so you can swap broken links with a local image in one click.
 - The **image** button in the Visual editor—and **Insert image from file** in the HTML editor toolbar—opens a file picker (PNG, JPEG, GIF or WebP). The image is checked, shrunk when it is wider than 600 px or larger than 150 KB, and embedded at the cursor.
-- **Optimize signatures** (next to **New signature**) does the same for the signatures you already have and shows a summary: how many images were embedded, how many were optimized and which failed, with the reason.
+- **Optimize signatures** (below the default signatures) does the same for the signatures you already have and shows a summary: how many images were embedded, how many were optimized and which failed, with the reason.
 - When you send, each image is attached to the message as an inline image (shown in place by Gmail, Outlook, Apple Mail and other desktop clients; some clients also list it as an attachment). Links and layout are unchanged.
 
 Signatures are sanitized when saved and stored locally as settings. Deleting a signature clears any defaults pointing to it; messages already sent keep it.
 
 ## Sender identities
 
-Open **Settings → Composing**, choose an account, and add an alias with a **display name**, **sender address** and optional **Reply-To**. Edit or delete aliases the same way. In the composer pick the alias in **From**; **Account default** uses the account's own address. Your provider must allow sending from the alias address; Mindy still signs in to SMTP with the selected account. Aliases are stored per account, and only the values you enter are saved.
+Open **Settings → Signatures and identities**, choose an account, and add an alias with a **display name**, **sender address** and optional **Reply-To**. Edit or delete aliases the same way. In the composer pick the alias in **From**; **Account default** uses the account's own address. Your provider must allow sending from the alias address; Mindy still signs in to SMTP with the selected account. Aliases are stored per account, and only the values you enter are saved.
 
 ## Rules
 
@@ -344,7 +344,7 @@ In **Settings → General**: **Keep Mindy in the tray when closed** (labeled **K
 
 ## View
 
-**Settings → Appearance** sets the message list density and the reading pane position.
+**Settings → Appearance** sets the message list density and **Settings → Reading** the reading pane position.
 
 - **Comfortable** shows a colored avatar with the sender's initials, the sender, time, subject and a one- or two-line preview of the body. **Compact** shows one line per message without avatar or preview.
 - Messages are grouped under date headers (Today, Yesterday, This week, This month, then by month and year) that stay visible while you scroll.
@@ -431,11 +431,11 @@ The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy 
 
 ## Updates
 
-**Settings → Updates** shows whether updates are available. Official releases include a trusted signing key and HTTPS update endpoint (see [RELEASING.md](RELEASING.md)): they check when the main window starts, every 6 hours while open, and when the main window regains focus if the last check is older than 6 hours. When a new version is found, Mindy tells you with a persistent **Update available** button in the main window's title bar (and one toast notification the first time that version is seen). Clicking either opens **Settings → Updates** directly on **Install update…** so you can review and install it with one click and confirmation; Mindy never installs or restarts without your click. Mindy verifies the update's signature before installing; any network or signature error leaves your current version untouched, and failed background checks stay silent outside Settings. Builds from source without that configuration have no update source and report that updates are unavailable; install new versions from the [Releases page](https://github.com/xmasdv/mindy/releases).
+**Settings → About** shows whether updates are available. Official releases include a trusted signing key and HTTPS update endpoint (see [RELEASING.md](RELEASING.md)): they check when the main window starts, every 6 hours while open, and when the main window regains focus if the last check is older than 6 hours. When a new version is found, Mindy tells you with a persistent **Update available** button in the main window's title bar (and one toast notification the first time that version is seen). Clicking either opens **Settings → About** directly on **Install update…** so you can review and install it with one click and confirmation; Mindy never installs or restarts without your click. Mindy verifies the update's signature before installing; any network or signature error leaves your current version untouched, and failed background checks stay silent outside Settings. Builds from source without that configuration have no update source and report that updates are unavailable; install new versions from the [Releases page](https://github.com/xmasdv/mindy/releases).
 
 ## About
 
-**Settings → About** shows the Mindy logo, the installed version, a **Check for updates** button, the license (MIT) and links to the repository, the release notes for your version, the issue tracker and this guide. **Copy support information** puts the version and your operating system on the clipboard, with nothing personal, so you can paste it into a bug report. In the browser preview the version comes from `package.json`.
+**Settings → About** shows the Mindy logo, the installed version, the state of [updates](#updates) with **Check for updates**, the license (MIT) and links to the repository, the release notes for your version, the issue tracker and this guide. **Copy support information** puts the version and your operating system on the clipboard, with nothing personal, so you can paste it into a bug report. In the browser preview the version comes from `package.json`.
 
 ## Troubleshooting
 

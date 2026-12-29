@@ -3,7 +3,7 @@ import { mergeAttributes, Node } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
 import Image, { type ImageOptions } from "@tiptap/extension-image";
 import { DOMSerializer, type Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeSelection, Plugin } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { escapeHtml } from "#lib/format";
 import { isDataImageUrl, needsHtmlMode, stripNonDataImages } from "#lib/signatures";
@@ -161,6 +161,28 @@ export const QuotedOriginal = Node.create({
     return ["div", mergeAttributes(HTMLAttributes, { "data-mindy-quote": "" }), 0];
   },
 });
+
+/**
+ * Where a click on the blank space under the text puts the cursor when the message ends with the signature: the
+ * end of the author's own text. The browser would put it inside the signature, and what is typed there is lost
+ * when the signature changes. Null when the message does not end with a signature.
+ */
+export function blankClickSelection(doc: ProseMirrorNode, quoteHidden = false): TextSelection | null {
+  let at = doc.content.size;
+  for (let i = doc.childCount - 1; i >= 0; i--) {
+    const node = doc.child(i);
+    at -= node.nodeSize;
+    const { name } = node.type;
+    if (name === "signatureBlock" || name === "rawSignatureBlock") {
+      if (i === 0) return null;
+      const near = TextSelection.near(doc.resolve(at), -1);
+      return near instanceof TextSelection && near.head < at ? near : null;
+    }
+    const skipped = (node.isTextblock && node.childCount === 0) || (quoteHidden && name === "quotedOriginal");
+    if (!skipped) return null;
+  }
+  return null;
+}
 
 const DROPPED_ELEMENTS = "script,style,iframe,object,embed,form,link,meta,svg,math,template,noscript,base";
 

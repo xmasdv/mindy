@@ -16,7 +16,7 @@ export function isMainWindow(pathname = typeof window !== "undefined" ? window.l
 
 export function openUpdatesSettings(): void {
   requestUpdateFocus();
-  setLastCategory("updates");
+  setLastCategory("about");
   ui.settingsOpen = true;
 }
 

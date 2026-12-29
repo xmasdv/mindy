@@ -5,12 +5,11 @@
   import { PHONE_COUNTRIES } from "#lib/contacts/phone";
   import { contacts } from "#lib/stores/contacts.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
 
   // The default country for phone numbers without a country code (used by the call and WhatsApp links).
-  // It lives here, with the other writing settings, and not in the contacts window.
+  // One row of the Composing card, and not part of the contacts window.
   const names = $derived(new Intl.DisplayNames([currentLocale()], { type: "region" }));
   const options = $derived(
     Object.keys(PHONE_COUNTRIES)
@@ -27,8 +26,6 @@
   }
 </script>
 
-<Card title={t("contacts.country.section")}>
-  <Row label={t("contacts.country.label")} hint={t("contacts.country.hint")}>
-    <ThemedSelect variant="field" label={t("contacts.country.label")} value={contacts.settings.defaultCountry} {options} onchange={(v) => void setCountry(v)} />
-  </Row>
-</Card>
+<Row label={t("contacts.country.label")} hint={t("contacts.country.hint")}>
+  <ThemedSelect variant="field" label={t("contacts.country.label")} value={contacts.settings.defaultCountry} {options} onchange={(v) => void setCountry(v)} />
+</Row>

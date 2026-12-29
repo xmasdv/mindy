@@ -17,12 +17,13 @@ describe("settings navigation", () => {
     expect(setLastCategory("notifications")).toBe("notifications");
     expect(setLastCategory("nope")).toBe("notifications");
     expect(isSettingsCategory("nope")).toBe(false);
-    expect(isSettingsCategory("updates")).toBe(true);
+    expect(isSettingsCategory("signatures")).toBe(true);
   });
 
   it("moves with arrow keys, wrapping at the ends", () => {
     expect(moveCategory("general", "ArrowDown")).toBe("appearance");
-    expect(moveCategory("accounts", "ArrowDown")).toBe("general");
+    expect(moveCategory("accounts", "ArrowDown")).toBe("signatures");
+    expect(moveCategory("notifications", "ArrowDown")).toBe("general"); // crosses to the next group
     expect(moveCategory("accounts", "ArrowUp")).toBe("about");
     expect(moveCategory("about", "ArrowDown")).toBe("accounts");
     expect(moveCategory("reading", "Home")).toBe("accounts");
