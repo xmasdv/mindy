@@ -29,7 +29,8 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
-    padding: var(--space-3) var(--space-4);
+    padding: 15px 18px;
+    transition: background-color var(--dur-fast) var(--ease);
   }
   /* Text keeps at least 12rem; when a wide control would squeeze it, the control drops under the text, right-aligned. */
   .srow:not(.stacked) > .stext {
@@ -46,17 +47,24 @@
   .srow.click {
     cursor: pointer;
   }
+  .srow.click:hover {
+    background: var(--selection-hover);
+  }
   .stext {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
     min-width: 0;
   }
   .slabel {
+    font-size: 13.5px;
     font-weight: 600;
+    line-height: 1.35;
+    color: var(--text-primary);
   }
   .shint {
     font-size: var(--text-sm);
+    line-height: 1.45;
     color: var(--text-secondary);
   }
   .scontrol {

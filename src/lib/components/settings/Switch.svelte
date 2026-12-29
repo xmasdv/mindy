@@ -9,37 +9,48 @@
     appearance: none;
     position: relative;
     flex: none;
-    width: 34px;
-    height: 20px;
+    width: 36px;
+    height: 21px;
     margin: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: 999px;
-    background: var(--surface-base);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-pill);
+    background: var(--surface-sunken);
     cursor: pointer;
-    transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
+  }
+  .switch:hover:not(:disabled):not(:checked) {
+    border-color: var(--border-strong);
   }
   .switch::after {
     content: "";
     position: absolute;
     top: 2px;
     left: 2px;
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
     border-radius: 50%;
-    background: var(--border-strong);
-    transition: transform var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+    background: var(--surface-raised);
+    box-shadow: var(--thumb-shadow);
+    transition:
+      transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      background-color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
   }
   .switch:checked {
-    border-color: var(--selection-edge);
-    background: var(--selection-edge);
+    border-color: var(--action-primary);
+    background: var(--action-primary);
   }
   .switch:checked::after {
-    transform: translateX(14px);
-    background: var(--surface-base);
+    transform: translateX(15px);
+    background: var(--action-primary-text);
   }
   .switch:focus-visible {
-    outline: 2px solid var(--border-focus);
-    outline-offset: 2px;
+    outline: none;
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 3px var(--focus-ring);
   }
   .switch:disabled {
     opacity: 0.5;

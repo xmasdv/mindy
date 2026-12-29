@@ -11,7 +11,9 @@
   .card {
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-card);
-    background: var(--surface-base);
+    background: var(--surface-raised);
+    box-shadow: var(--card-shadow);
+    overflow: hidden;
   }
   .card > :global(* + *) {
     border-top: 1px solid var(--border-subtle);

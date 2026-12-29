@@ -55,30 +55,54 @@
 
 <style>
   .themes {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 560px) {
+    .themes {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
   .card {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
-    width: 80px;
-    padding: var(--space-2);
+    gap: 6px;
+    min-width: 0;
+    padding: 6px;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
     background: var(--surface-base);
+    color: var(--text-secondary);
     font-size: var(--text-sm);
+    font-weight: 500;
     cursor: pointer;
+    transition:
+      border-color var(--dur-fast) var(--ease),
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease),
+      transform var(--dur-fast) var(--ease);
   }
   .card:hover {
+    border-color: var(--border-strong);
     background: var(--selection-hover);
+    color: var(--text-primary);
+    box-shadow: var(--btn-shadow);
+    transform: translateY(-1px);
   }
   .card.selected {
-    border-color: var(--selection-edge);
+    border-color: var(--action-primary);
     background: var(--selection-rest);
+    color: var(--text-primary);
     font-weight: 600;
+    box-shadow:
+      0 0 0 1px var(--action-primary),
+      0 0 0 3px var(--focus-ring);
+  }
+  .card.selected:hover {
+    transform: none;
   }
   .card input {
     position: absolute;
@@ -93,10 +117,11 @@
   }
   .sw {
     display: flex;
-    height: 36px;
+    height: 44px;
     overflow: hidden;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-sm);
+    box-shadow: var(--card-shadow);
   }
   .half {
     flex: 1;
@@ -107,7 +132,7 @@
   .mini-side {
     flex: none;
     width: 30%;
-    background: var(--canvas-app);
+    background: var(--nav-bg);
     border-right: 1px solid var(--pane-border);
   }
   .mini-content {
@@ -116,7 +141,7 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    padding: 6px 5px;
+    padding: 7px 6px;
     background: var(--canvas-content);
     margin: min(var(--pane-inset), 3px) min(var(--pane-inset), 3px) min(var(--pane-inset), 3px) 0;
     border-radius: min(var(--radius-pane), 5px);
@@ -126,21 +151,22 @@
     height: 3px;
     border-radius: 2px;
     background: var(--text-secondary);
-    opacity: 0.55;
+    opacity: 0.5;
   }
   .mini-content b.short {
-    width: 60%;
+    width: 62%;
   }
   .mini-content i {
     position: absolute;
     right: 5px;
     bottom: 5px;
-    width: 14px;
+    width: 15px;
     height: 7px;
-    border-radius: 2px;
+    border-radius: 3px;
     background: var(--action-primary);
   }
   .name {
     text-align: center;
+    line-height: 1.25;
   }
 </style>

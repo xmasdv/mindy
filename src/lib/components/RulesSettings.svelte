@@ -395,7 +395,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
+    padding: 14px 18px;
   }
   .rtext {
     display: flex;
@@ -405,12 +405,15 @@
     min-width: 0;
   }
   .rname {
+    font-size: 13.5px;
     font-weight: 600;
+    line-height: 1.35;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .rdesc {
+    font-size: var(--text-sm);
     color: var(--text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -418,19 +421,24 @@
   }
   .icon {
     flex: none;
+    min-height: 30px;
+    width: 30px;
+    padding: 0;
   }
   .small {
     min-height: 28px;
-    padding: 2px 8px;
+    padding: 3px 10px;
+    font-size: var(--text-sm);
   }
   .editor {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    padding: var(--space-4);
+    padding: 18px;
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-base);
+    border-radius: var(--radius-card);
+    background: var(--surface-raised);
+    box-shadow: var(--card-shadow);
   }
   .editor h4 {
     margin: 0;

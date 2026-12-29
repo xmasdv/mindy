@@ -158,14 +158,14 @@
   .listbox {
     position: fixed;
     z-index: 60;
-    min-width: 190px;
+    min-width: 196px;
     max-height: 60vh;
     overflow-y: auto;
     margin: 0;
-    padding: var(--space-1);
+    padding: 5px;
     list-style: none;
     border: 1px solid var(--border-default);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-popover);
     background: var(--surface-overlay);
     color: var(--text-primary);
     box-shadow: var(--overlay-shadow);
@@ -175,17 +175,18 @@
   @keyframes listbox-in {
     from {
       opacity: 0;
-      transform: translateY(-2px);
+      transform: translateY(-2px) scale(0.985);
     }
   }
   .option {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
-    padding: 6px 10px 6px 8px;
-    border-radius: var(--radius-sm);
+    gap: 9px;
+    padding: 7px 10px;
+    border-radius: calc(var(--radius-popover) - 4px);
     white-space: nowrap;
     cursor: default;
+    transition: background-color var(--dur-fast) var(--ease);
   }
   .option.active {
     background: var(--selection-rest);
@@ -196,6 +197,9 @@
     flex: none;
     width: 16px;
     color: var(--text-secondary);
+  }
+  .option[aria-selected="true"] .ico {
+    color: var(--action-primary);
   }
   .text {
     flex: 1;
@@ -226,7 +230,7 @@
     color: var(--text-primary);
   }
   .themed-select:focus-visible {
-    outline: 2px solid var(--action-primary);
+    outline: 2px solid var(--border-focus);
     outline-offset: 2px;
   }
   .themed-select:disabled {
@@ -236,27 +240,35 @@
   .themed-select :global(svg) {
     flex: none;
     color: var(--text-secondary);
+    transition: transform var(--dur-fast) var(--ease);
+  }
+  .themed-select[aria-expanded="true"] :global(svg) {
+    transform: rotate(180deg);
   }
   .themed-select.field {
     flex: none;
     width: 100%;
-    min-height: 32px;
+    min-height: 34px;
     height: auto;
-    padding: 6px 10px;
+    padding: 6px 10px 6px 11px;
     border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    background: var(--surface-base);
+    border-radius: var(--radius-md);
+    background: var(--action-secondary);
+    box-shadow: var(--btn-shadow);
     transition:
+      background-color var(--dur-fast) var(--ease),
       border-color var(--dur-fast) var(--ease),
       box-shadow var(--dur-fast) var(--ease);
   }
   .themed-select.field:hover:not(:disabled) {
+    background: var(--action-secondary-hover);
     border-color: var(--border-strong);
+    box-shadow: var(--btn-shadow-hover);
   }
   .themed-select.field:focus-visible {
     outline: none;
     border-color: var(--border-focus);
-    box-shadow: 0 0 0 1px var(--border-focus);
+    box-shadow: 0 0 0 3px var(--focus-ring);
   }
   .value.placeholder {
     color: var(--text-secondary);
