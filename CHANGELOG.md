@@ -18,8 +18,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Selection toolbar in the primary colour**, so acting on several messages stands out from the one-message buttons.
 - **Quieter sidebar:** counts show only on Inbox and Drafts; other folders with unread mail are bold and keep the count in their tooltip.
 - **The contact card opens from the sender's name only**, not from the empty space beside it.
+- **Settings are easier to find:** the list is grouped into Accounts and mail, Mindy, and System. Signatures and sender identities have their own section, the reading pane moved from Appearance to Reading, and Updates is now part of About. Every option is still there.
+- **Calmer Settings:** one button height, one spacing and fewer text sizes, help only where it explains something, a taller window when the screen allows it, and Privacy no longer opens with an empty list.
 - **Polished Settings sections across all six themes:** stretched Appearance theme swatch grids to full width and clipped split-preview pills cleanly inside `System` and `Cristal` cards, upgraded section-header actions (`+ Add account`, `Optimize signatures`, `+ New signature`, `+ New identity`, `+ New rule`) to tactile compact secondary buttons, wrapped the Rules account selector and empty state in cards, updated the reorder hint glyph to `⋮`, styled destructive Privacy actions with danger emphasis, and updated About to display the current teal Mindy app icon.
 - **Refined UI craft across controls, Settings, sidebar, message list, and reader:** added tactile elevation and focus polish to shared controls and Settings cards, decluttered sidebar account/folder `⋮` triggers until hover or focus, upgraded message list quick filters to pill chips, added an elevated backing pill for row actions so Star and Delete never overlap snippet text, and polished the reader toolbar and remote-images blocked banner across all six themes.
+
+### Fixed
+
+- **Pressing <kbd>Enter</kbd> in To, Cc, Bcc or Subject no longer sends the message.** In the compose window it submitted the form, so a message could leave without a subject or text. Only **Send** and <kbd>Ctrl</kbd>+<kbd>Enter</kbd> send.
+- **Window buttons no longer cover the search box, filters or Refresh** in Subscriptions, or in the message list when the reading pane is at the bottom or hidden.
+- **The first contact can be created:** with an empty address book, **New contact** opened a form that stayed hidden.
+- **<kbd>Esc</kbd> closes a reply or compose window while you write in the body** (the draft is saved first), as the guide says.
+- **Clicking the blank space under a message puts the cursor in your text**, not inside the signature, where what you typed was lost when the signature changed and the forgotten-attachment check missed it.
+- **Secondary text on the selected message in Brisa** now meets the 4.5:1 contrast minimum.
+- **Closing a reply while the cursor is in it** no longer raises an internal error.
 
 ## [1.8.0] - 2026-12-28
 

@@ -338,7 +338,7 @@
   --selection-strong-bg-hover: #1a69d6;
   --selection-strong-edge: transparent;
   --selection-strong-text: #ffffff;
-  --selection-strong-muted: #e3edfd;
+  --selection-strong-muted: #ebf2fe;
   --selection-strong-dot: #ffffff;
   --selection-strong-flag: #ffffff;
   --selection-strong-danger: #ffffff;
@@ -843,6 +843,17 @@ button {
 }
 :root[data-theme="dark"] .btn.danger {
   color: #2a0a07;
+}
+/* Opens a confirmation: red text only, so the solid red stays for the button that really deletes. */
+.btn.danger-quiet {
+  color: var(--status-danger);
+}
+.btn.danger-quiet:hover:not(:disabled) {
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
+}
+.btn.danger-quiet:disabled {
+  color: var(--text-disabled);
 }
 .btn.quiet {
   border-color: transparent;

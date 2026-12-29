@@ -16,14 +16,15 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    padding: 3px;
+    min-height: 32px;
+    padding: 2px;
     border: 1px solid var(--border-subtle);
     border-radius: calc(var(--radius-md) + 2px);
     background: var(--surface-sunken);
   }
   .opt {
     position: relative;
-    padding: 5px 12px;
+    padding: 4px 12px;
     border-radius: calc(var(--radius-md) - 1px);
     font-size: var(--text-sm);
     font-weight: 500;

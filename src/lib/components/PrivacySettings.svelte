@@ -179,9 +179,9 @@
   }
 </script>
 
-<Card title={t("privacy.trustedTitle")}>
+<Card title={t("privacy.sendersTitle")}>
   <Row label={t("privacy.remoteImages")} hint={t("privacy.remoteImagesHint")}>
-    <span class="count">{tp("privacy.trustedCount", mail.reader.trustedSenders.length)}</span>
+    <span class="count">{mail.reader.trustedSenders.length ? tp("privacy.trustedCount", mail.reader.trustedSenders.length) : t("privacy.noTrusted")}</span>
   </Row>
   {#if mail.reader.trustedSenders.length}
     <div class="tools">
@@ -194,7 +194,7 @@
         autocomplete="off"
         spellcheck="false"
       />
-      <button class="btn small quiet" type="button" disabled={busy} onclick={() => (confirmingAll = true)}>{t("privacy.removeAll")}</button>
+      <button class="btn quiet" type="button" disabled={busy} onclick={() => (confirmingAll = true)}>{t("privacy.removeAll")}</button>
     </div>
     {#if visible.length}
       <ul class="senders" aria-label={t("privacy.trustedTitle")}>
@@ -208,21 +208,7 @@
     {:else}
       <p class="empty">{t("privacy.noResults")}</p>
     {/if}
-  {:else}
-    <p class="empty">{t("privacy.noTrusted")}</p>
   {/if}
-</Card>
-
-<Card title={t("privacy.logosTitle")}>
-  <Row interactive label={t("privacy.logosLabel")} hint={t("privacy.logosHint")}>
-    <Switch checked={logosEnabled ?? true} disabled={logosEnabled === null || logosBusy} onchange={toggleLogos} />
-  </Row>
-  <Row label={t("privacy.deleteLogos")} hint={t("privacy.deleteLogosHint")}>
-    <button class="btn small" type="button" disabled={logosBusy} onclick={clearLogos}>{t("privacy.deleteLogos")}</button>
-  </Row>
-</Card>
-
-<Card title={t("privacy.authenticityTitle")}>
   <Row interactive label={t("privacy.listMarkerLabel")} hint={t("privacy.listMarkerHint")}>
     <Switch
       checked={markerEnabled ?? true}
@@ -231,6 +217,12 @@
       onchange={toggleMarker}
     />
   </Row>
+  <Row interactive label={t("privacy.logosLabel")} hint={t("privacy.logosHint")}>
+    <Switch checked={logosEnabled ?? true} disabled={logosEnabled === null || logosBusy} onchange={toggleLogos} />
+  </Row>
+  <Row label={t("privacy.deleteLogos")} hint={t("privacy.deleteLogosHint")}>
+    <button class="btn" type="button" aria-label={t("privacy.deleteLogos")} disabled={logosBusy} onclick={clearLogos}>{t("privacy.deleteAction")}</button>
+  </Row>
 </Card>
 
 <Card title={t("privacy.localDataTitle")}>
@@ -238,7 +230,7 @@
     <Switch checked={enabled ?? true} disabled={enabled === null || busy} onchange={toggle} />
   </Row>
   <Row label={t("privacy.eraseIndex")} hint={t("privacy.eraseIndexHint")}>
-    <button class="btn small danger" type="button" disabled={busy || enabled === null} onclick={() => (confirming = true)}>{t("privacy.eraseIndex")}</button>
+    <button class="btn danger-quiet" type="button" disabled={busy || enabled === null} aria-label={t("privacy.eraseIndex")} onclick={() => (confirming = true)}>{t("privacy.eraseConfirm")}</button>
   </Row>
 </Card>
 
@@ -246,7 +238,7 @@
   {#if contacts.failure}
     <Row label={t("contacts.unreadable.title")} hint={contacts.failure.detail === "unreadable" ? t("contacts.unreadable.body") : contacts.failure.message}>
       {#if contacts.failure.detail === "unreadable"}
-        <button class="btn small danger" type="button" disabled={contactsBusy} onclick={() => (confirmingContacts = true)}>{t("contacts.reset.action")}</button>
+        <button class="btn danger-quiet" type="button" disabled={contactsBusy} onclick={() => (confirmingContacts = true)}>{t("contacts.reset.action")}</button>
       {/if}
     </Row>
   {/if}
@@ -254,7 +246,7 @@
     <Switch checked={contacts.settings.countRecipients} disabled={contactsBusy} label={t("contacts.privacy.countLabel")} onchange={setCounting} />
   </Row>
   <Row label={t("contacts.privacy.eraseLabel")} hint={t("contacts.privacy.eraseHint")}>
-    <button class="btn small danger" type="button" disabled={contactsBusy} onclick={() => (confirmingContacts = true)}>{t("contacts.privacy.eraseAction")}</button>
+    <button class="btn danger-quiet" type="button" disabled={contactsBusy} aria-label={t("contacts.privacy.eraseAction")} onclick={() => (confirmingContacts = true)}>{t("privacy.deleteAction")}</button>
   </Row>
 </Card>
 
@@ -364,15 +356,5 @@
   .x:disabled {
     opacity: 0.5;
     cursor: default;
-  }
-  .btn.small {
-    min-height: 26px;
-    padding: 2px 10px;
-    font-size: var(--text-sm);
-  }
-  .btn.quiet {
-    background: transparent;
-    border-color: transparent;
-    color: var(--text-secondary);
   }
 </style>

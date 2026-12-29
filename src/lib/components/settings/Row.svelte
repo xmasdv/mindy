@@ -29,7 +29,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
-    padding: 15px 18px;
+    padding: 12px 16px;
     transition: background-color var(--dur-fast) var(--ease);
   }
   /* Text keeps at least 12rem; when a wide control would squeeze it, the control drops under the text, right-aligned. */
@@ -65,8 +65,8 @@
     min-width: 0;
   }
   .slabel {
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: var(--text-md);
+    font-weight: 500;
     line-height: 1.35;
     color: var(--text-primary);
   }
