@@ -136,20 +136,17 @@
 
   onMount(async () => {
     void mail.loadTrustedSenders();
-    try {
-      enabled = await api.getHeaderCacheEnabled();
-    } catch {
-      enabled = null;
-    }
-    try {
-      logosEnabled = await api.getBrandLogosEnabled();
-    } catch {
-      logosEnabled = null;
-    }
-    try {
-      markerEnabled = await api.getListAuthenticityMarker();
+    const [cacheResult, logosResult, markerResult] = await Promise.allSettled([
+      api.getHeaderCacheEnabled(),
+      api.getBrandLogosEnabled(),
+      api.getListAuthenticityMarker(),
+    ]);
+    enabled = cacheResult.status === "fulfilled" ? cacheResult.value : null;
+    logosEnabled = logosResult.status === "fulfilled" ? logosResult.value : null;
+    if (markerResult.status === "fulfilled") {
+      markerEnabled = markerResult.value;
       mail.prefs.listAuthenticityMarker = markerEnabled;
-    } catch {
+    } else {
       markerEnabled = null;
     }
   });
@@ -241,7 +238,7 @@
     <Switch checked={enabled ?? true} disabled={enabled === null || busy} onchange={toggle} />
   </Row>
   <Row label={t("privacy.eraseIndex")} hint={t("privacy.eraseIndexHint")}>
-    <button class="btn small" type="button" disabled={busy || enabled === null} onclick={() => (confirming = true)}>{t("privacy.eraseIndex")}</button>
+    <button class="btn small danger" type="button" disabled={busy || enabled === null} onclick={() => (confirming = true)}>{t("privacy.eraseIndex")}</button>
   </Row>
 </Card>
 
@@ -257,7 +254,7 @@
     <Switch checked={contacts.settings.countRecipients} disabled={contactsBusy} label={t("contacts.privacy.countLabel")} onchange={setCounting} />
   </Row>
   <Row label={t("contacts.privacy.eraseLabel")} hint={t("contacts.privacy.eraseHint")}>
-    <button class="btn small" type="button" disabled={contactsBusy} onclick={() => (confirmingContacts = true)}>{t("contacts.privacy.eraseAction")}</button>
+    <button class="btn small danger" type="button" disabled={contactsBusy} onclick={() => (confirmingContacts = true)}>{t("contacts.privacy.eraseAction")}</button>
   </Row>
 </Card>
 

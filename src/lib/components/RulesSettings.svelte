@@ -13,6 +13,7 @@
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Card from "./settings/Card.svelte";
+  import Row from "./settings/Row.svelte";
   import Switch from "./settings/Switch.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
   let accountId = $state("");
@@ -187,10 +188,11 @@
 <div class="rules">
   {#if mail.accounts.items.length}
     {#if mail.accounts.items.length > 1}
-      <label class="field">
-        <span class="field-label">{t("folder.form.account")}</span>
-        <ThemedSelect variant="field" label={t("rules.accountLabel")} value={accountId} options={mail.accounts.items.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={(v) => void load(v)} />
-      </label>
+      <Card>
+        <Row label={t("folder.form.account")}>
+          <ThemedSelect variant="field" class="account-select" label={t("rules.accountLabel")} value={accountId} options={mail.accounts.items.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={(v) => void load(v)} />
+        </Row>
+      </Card>
     {/if}
 
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
@@ -198,7 +200,7 @@
     <SectionHeader title={t("settings.cat.rules")}>
       {#snippet actions()}
         {#if !editing}
-          <button class="btn quiet" type="button" disabled={busy || loading || !accountId} onclick={startNew}><Icon name="plus" size={14} /> {t("rules.new")}</button>
+          <button class="btn" type="button" disabled={busy || loading || !accountId} onclick={startNew}><Icon name="plus" size={14} /> {t("rules.new")}</button>
         {/if}
       {/snippet}
     </SectionHeader>
@@ -219,7 +221,9 @@
        </ReorderList>
       </Card>
     {:else}
-      <p class="hint empty">{t("rules.empty")}</p>
+      <Card>
+        <p class="empty">{t("rules.empty")}</p>
+      </Card>
     {/if}
 
     {#if invalid.length}
@@ -390,6 +394,17 @@
   }
   .hint {
     margin: 0;
+  }
+  .empty {
+    margin: 0;
+    padding: var(--space-5) var(--space-4);
+    text-align: center;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .rules :global(.themed-select.account-select) {
+    width: 260px;
+    max-width: 100%;
   }
   .rrow {
     display: flex;

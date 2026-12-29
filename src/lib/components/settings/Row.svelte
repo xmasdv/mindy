@@ -44,6 +44,14 @@
     align-items: stretch;
     gap: var(--space-3);
   }
+  .srow.stacked > .scontrol {
+    width: 100%;
+    align-items: stretch;
+  }
+  .srow.stacked > .scontrol > :global(*) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
   .srow.click {
     cursor: pointer;
   }

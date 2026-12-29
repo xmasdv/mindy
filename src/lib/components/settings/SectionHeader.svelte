@@ -32,7 +32,14 @@
   }
   .section-actions {
     display: flex;
+    align-items: center;
     gap: var(--space-2);
     flex: none;
+  }
+  .section-actions :global(.btn) {
+    min-height: 30px;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: var(--text-sm);
   }
 </style>
