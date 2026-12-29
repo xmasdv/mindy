@@ -278,8 +278,8 @@
 <section class="signatures" aria-label={t("signatures.title")}>
   <SectionHeader title={t("signatures.title")}>
     {#snippet actions()}
-      <button type="button" class="btn quiet" disabled={optimizing || !mail.prefs.visibleSignatures.length} aria-describedby="optimize-hint" onclick={optimize}>{optimizing ? t("signatures.optimizing") : t("signatures.optimize")}</button>
-      <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {t("signatures.new")}</button>
+      <button type="button" class="btn" disabled={optimizing || !mail.prefs.visibleSignatures.length} aria-describedby="optimize-hint" onclick={optimize}>{optimizing ? t("signatures.optimizing") : t("signatures.optimize")}</button>
+      <button type="button" class="btn" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {t("signatures.new")}</button>
     {/snippet}
   </SectionHeader>
   <p id="optimize-hint" class="hint">{t("signatures.optimizeHint")}</p>

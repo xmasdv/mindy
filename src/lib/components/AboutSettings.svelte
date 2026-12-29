@@ -26,7 +26,7 @@
 
 <div class="stack">
   <Card>
-    <div class="brand"><Logo size={40} /><strong>Mindy</strong></div>
+    <div class="brand"><Logo size={40} variant="icon" /><strong>Mindy</strong></div>
     <Row label={t("about.version")}><span>{version}</span></Row>
     <Row label={t("about.license")}>
       <span>MIT</span>

@@ -55,6 +55,7 @@
 
 <style>
   .themes {
+    width: 100%;
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 8px;
@@ -138,6 +139,8 @@
   .mini-content {
     position: relative;
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 3px;
@@ -160,10 +163,22 @@
     position: absolute;
     right: 5px;
     bottom: 5px;
-    width: 15px;
+    width: 45%;
+    max-width: 15px;
     height: 7px;
     border-radius: 3px;
     background: var(--action-primary);
+  }
+  .sw:has(.half + .half) .mini-content {
+    padding: 7px 4px;
+  }
+  .sw:has(.half + .half) .mini-content i {
+    right: 3px;
+    bottom: 4px;
+    width: 9px;
+    max-width: 45%;
+    height: 5px;
+    border-radius: 2px;
   }
   .name {
     text-align: center;

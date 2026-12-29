@@ -74,7 +74,7 @@
   <SectionHeader title={t("identities.title")}>
     {#snippet actions()}
       {#if mail.accounts.items.length}
-        <button type="button" class="btn quiet" disabled={busy || view.loading} onclick={openNew}><Icon name="plus" size={14} /> {t("identities.new")}</button>
+        <button type="button" class="btn" disabled={busy || view.loading} onclick={openNew}><Icon name="plus" size={14} /> {t("identities.new")}</button>
       {/if}
     {/snippet}
   </SectionHeader>

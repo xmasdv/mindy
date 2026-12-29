@@ -222,7 +222,7 @@
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
     <SectionHeader title={t("accounts.yourAccounts")}>
       {#snippet actions()}
-        <button class="btn quiet" type="button" onclick={() => { ui.settingsOpen = false; mail.ui.openAddAccount({ returnToSettings: true }); }}><Icon name="plus" size={14} /> {t("common.addAccount")}</button>
+        <button class="btn" type="button" onclick={() => { ui.settingsOpen = false; mail.ui.openAddAccount({ returnToSettings: true }); }}><Icon name="plus" size={14} /> {t("common.addAccount")}</button>
       {/snippet}
     </SectionHeader>
     {#if mail.accounts.items.length}
