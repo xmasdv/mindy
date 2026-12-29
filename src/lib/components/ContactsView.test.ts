@@ -157,6 +157,9 @@ describe("ContactsView states", () => {
     const empty = document.querySelector(".empty") as HTMLElement;
     await user.click(within(empty).getByRole("button", { name: "New contact" }));
     expect(contacts.editor).toEqual({ id: null, prefill: null });
+    // The form opens in the detail pane, which the empty state hides.
+    expect(document.querySelector(".panes")?.classList.contains("solo")).toBe(false);
+    expect(document.querySelector(".detail-pane form.editor.inline")).toBeTruthy();
   });
 
   it("shows skeleton rows while the book loads without collapsing the list pane", () => {

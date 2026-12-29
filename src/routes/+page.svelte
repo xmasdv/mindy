@@ -309,7 +309,7 @@
         <SubscriptionsView />
       </div>
     {:else}
-    <div class="slot content-slot" style:grid-column="3" style:grid-row="1" style:display={showList ? null : "none"}><MessageList bind:searchInput /></div>
+    <div class={["slot", "content-slot", view.pane !== "right" && "at-window-edge"]} style:grid-column="3" style:grid-row="1" style:display={showList ? null : "none"}><MessageList bind:searchInput /></div>
     {#if view.pane === "right"}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable window splitter (ARIA separator pattern): arrow keys resize, the pointer drags -->
     <div

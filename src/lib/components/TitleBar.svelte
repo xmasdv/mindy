@@ -188,14 +188,20 @@
   .ctl:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
   .ctl.close:hover { background: var(--window-close-bg); color: var(--window-close-text); }
 
-  /* Keep the reader's header content clear of the three controls (3 x 36px, gaps, edge inset). */
-  :global(html[data-window-controls] .reader > .toolbar) {
+  /* Keep the header content that reaches the window corner (reader, Subscriptions, and the list without a pane beside it) clear of the three controls (3 x 36px, gaps, edge inset). */
+  :global(html[data-window-controls] .reader > .toolbar),
+  :global(html[data-window-controls] .subscriptions-view > .header),
+  :global(html[data-window-controls] .at-window-edge header.toolbar) {
     padding-inline-end: 128px;
   }
-  :global(html[data-window-controls][data-update-notice] .reader > .toolbar) {
+  :global(html[data-window-controls][data-update-notice] .reader > .toolbar),
+  :global(html[data-window-controls][data-update-notice] .subscriptions-view > .header),
+  :global(html[data-window-controls][data-update-notice] .at-window-edge header.toolbar) {
     padding-inline-end: 344px;
   }
-  :global(html[data-traffic-lights][data-update-notice] .reader > .toolbar) {
+  :global(html[data-traffic-lights][data-update-notice] .reader > .toolbar),
+  :global(html[data-traffic-lights][data-update-notice] .subscriptions-view > .header),
+  :global(html[data-traffic-lights][data-update-notice] .at-window-edge header.toolbar) {
     padding-inline-end: 224px;
   }
 </style>

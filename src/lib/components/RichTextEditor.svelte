@@ -7,7 +7,7 @@
   import StarterKit from "@tiptap/starter-kit";
   import { onMount, untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { QuotedOriginal, RawSignatureBlock, ResizableImage, SignatureBlock, insertSize, isImageBlockedInDoc, isSingleUnusableImageHtml, sanitizePastedHtml, wrapEditorGetHTML } from "#lib/editor/extensions";
+  import { QuotedOriginal, RawSignatureBlock, ResizableImage, SignatureBlock, blankClickSelection, insertSize, isImageBlockedInDoc, isSingleUnusableImageHtml, sanitizePastedHtml, wrapEditorGetHTML } from "#lib/editor/extensions";
   import { imageFitsBudget, looksLikeHtmlMarkup } from "#lib/signatures";
 
   type PreparedImage = { src: string; width?: number; height?: number; name?: string };
@@ -221,6 +221,16 @@
         editorProps: {
           attributes: { class: "prose", role: "textbox", "aria-multiline": "true", "aria-label": untrack(() => label) },
           transformPastedHTML: (html) => sanitizePastedHtml(html, remoteImages),
+          handleClick: (view, _pos, event) => {
+            // Only the blank space under the last block: a click on the signature itself still edits it.
+            if (event.target !== view.dom || event.button !== 0 || event.shiftKey) return false;
+            const last = [...view.dom.children].filter((el) => el.getClientRects().length > 0 && el.textContent?.trim()).at(-1);
+            if (!last || event.clientY < last.getBoundingClientRect().bottom) return false;
+            const selection = blankClickSelection(view.state.doc, hideQuote);
+            if (!selection) return false;
+            view.dispatch(view.state.tr.setSelection(selection));
+            return true;
+          },
           handlePaste: (_view, event) => {
             const cd = event.clipboardData;
             if (!cd || disabled) return false;
@@ -260,8 +270,10 @@
           },
         },
         onUpdate: ({ editor: e }) => onchange?.(e.getHTML()),
-        onTransaction: () => {
-          version++;
+        onTransaction: ({ transaction }) => {
+          // Losing focus changes no toolbar state, and it also fires while Svelte removes the focused editor,
+          // when updating state is forbidden.
+          if (!transaction.getMeta("blur")) version++;
         },
       }),
       resolveSig,

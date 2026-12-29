@@ -707,10 +707,12 @@ export class ComposeController {
     };
   }
 
-  /** Keys of the composer: Ctrl/Cmd+Enter sends; inline or window mode, Escape closes. */
+  /** Keys of the composer: Ctrl/Cmd+Enter sends, plain Enter in a field never does; inline or window mode, Escape closes. */
   handleKeydown(event: KeyboardEvent) {
     // The modal handles Escape itself; inline and window mode handle it on the form.
-    if ((this.inline || this.windowMode) && event.key === "Escape" && !event.defaultPrevented) {
+    // ProseMirror always marks Escape as handled, without doing anything with it, so in the body that flag is ignored.
+    const inBody = event.target instanceof Element && event.target.closest(".ProseMirror") !== null;
+    if ((this.inline || this.windowMode) && event.key === "Escape" && !event.isComposing && (inBody || !event.defaultPrevented)) {
       event.preventDefault();
       event.stopPropagation();
       void this.requestClose();
@@ -719,6 +721,9 @@ export class ComposeController {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       void this.send();
+      return;
     }
+    // Plain Enter in To, Cc, Bcc or Subject would submit the form, sending a message that may still be empty.
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault();
   }
 }
