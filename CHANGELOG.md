@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Refined UI craft across controls, Settings, sidebar, message list, and reader:** added tactile elevation and focus polish to shared controls and Settings cards, decluttered sidebar account/folder `⋮` triggers until hover or focus, upgraded message list quick filters to pill chips, added an elevated backing pill for row actions so Star and Delete never overlap snippet text, and polished the reader toolbar and remote-images blocked banner across all six themes.
+
 ## [1.8.0] - 2026-12-28
 
 ### Added

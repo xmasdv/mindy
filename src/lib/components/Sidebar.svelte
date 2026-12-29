@@ -282,6 +282,7 @@
             class="more"
             aria-label={t("sidebar.accountOptionsFor", { email: account.email })}
             aria-haspopup="menu"
+            aria-expanded={menu?.account.id === account.id}
             onclick={(e) => {
               const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
               openMenu(account, r.left, r.bottom + 4);
@@ -307,6 +308,7 @@
                 nodes={buildFolderTree(folders)}
                 accountId={account.id}
                 selectedPath={!subscriptionsUi.viewOpen && mail.list.current?.accountId === account.id ? mail.list.current.folder : null}
+                openOptionsPath={folderMenu?.account.id === account.id ? folderMenu.folder.path : null}
                 onselect={(path) => { subscriptionsUi.closeView(); mail.selectFolder(account.id, path); }}
                 unseen={(path) => mail.accounts.unseenOf(account.id, path)}
                 onoptions={(folder, x, y) => (folderMenu = { account, folder, x, y })}
@@ -530,16 +532,22 @@
     min-height: 32px;
     padding: 0 10px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--nav-text);
     font-size: var(--text-body);
+    font-weight: 500;
     text-align: start;
-    transition: background-color var(--dur-fast) var(--ease);
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
   }
-  .item > :global(svg:not(.provider)) { color: var(--folder-icon, var(--nav-text-secondary)); }
+  .item > :global(svg:not(.provider)) {
+    color: var(--folder-icon, var(--nav-text-secondary));
+    transition: color var(--dur-fast) var(--ease);
+  }
   .item:hover { background: var(--nav-hover); }
-  .item.selected { background: var(--nav-selected-bg); color: var(--nav-selected-text); }
+  .item.selected { background: var(--nav-selected-bg); color: var(--nav-selected-text); font-weight: 600; }
   .item.selected > :global(svg:not(.provider)) { color: var(--nav-selected-icon); }
   .item.selected .badge { background: var(--nav-selected-badge); color: var(--nav-selected-text); }
   .item:focus-visible {
@@ -581,7 +589,8 @@
   .account-head {
     display: flex;
     align-items: center;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
+    transition: background-color var(--dur-fast) var(--ease);
   }
   .account-head:hover {
     background: var(--nav-hover);
@@ -621,7 +630,18 @@
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--nav-text);
+    color: var(--nav-text-secondary);
+    opacity: 0;
+    transition:
+      opacity var(--dur-fast) var(--ease),
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .account-head:hover .more,
+  .account-head:focus-within .more,
+  .more:focus-visible,
+  .more[aria-expanded="true"] {
+    opacity: 1;
   }
   .more:hover {
     color: var(--nav-text);
@@ -633,7 +653,7 @@
   .add:focus-visible {
     outline: 2px solid var(--nav-focus);
     outline-offset: -2px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
   }
   .folders {
     padding: 2px 0 0 10px;
@@ -678,9 +698,12 @@
     width: 28px;
     height: 32px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--nav-text-secondary);
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
   }
   .gear:hover {
     background: var(--nav-hover);
@@ -700,7 +723,7 @@
     /* One line: the footer also holds the collapse, notifications and settings buttons. */
     white-space: nowrap;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--nav-text-secondary);
     transition:

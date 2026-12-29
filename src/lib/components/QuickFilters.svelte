@@ -18,38 +18,49 @@
 <style>
   .filters {
     display: flex;
+    align-items: center;
     flex: none;
+    gap: 4px;
     margin: 0 var(--space-3) var(--space-2);
-    height: 28px;
-    padding: 2px;
-    gap: 2px;
-    border-radius: var(--radius-md);
-    background: var(--surface-sunken);
+    padding: 2px 0;
   }
   .chip {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--radius-sm);
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--text-secondary);
     font-size: var(--text-sm);
+    font-weight: 500;
+    line-height: 1;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     transition:
       background-color var(--dur-fast) var(--ease),
-      color var(--dur-fast) var(--ease);
+      border-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
   }
   .chip:hover {
     background: var(--action-quiet-hover);
     color: var(--text-primary);
   }
   .chip.on {
-    background: var(--surface-raised);
-    box-shadow: 0 0 0 1px var(--border-default);
-    color: var(--text-primary);
+    background: var(--selection-rest);
+    border-color: var(--border-subtle);
+    color: var(--text-link);
     font-weight: 600;
+  }
+  .chip.on:hover {
+    background: var(--selection-active);
+    color: var(--text-link);
+  }
+  .chip:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 1px;
   }
 </style>

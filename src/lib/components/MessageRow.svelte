@@ -352,12 +352,28 @@
   /* Action buttons sit side-by-side below the date on the right (or inline on compact rows). */
   .cell.actions {
     position: absolute;
-    inset-inline-end: 10px;
-    top: 32px;
+    inset-inline-end: 8px;
+    top: 30px;
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: transparent;
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
+  }
+  .row:hover .cell.actions,
+  .row:focus-within .cell.actions,
+  .row.cursor .cell.actions,
+  .row.open .cell.actions {
+    background: var(--surface-raised);
+    border-color: var(--border-subtle);
+    box-shadow: var(--btn-shadow);
   }
   .row:not(.compact):not(.no-preview) {
     min-height: 90px;
@@ -366,62 +382,74 @@
     min-height: 66px;
   }
   .row:not(.compact) .line2 {
-    padding-inline-end: 68px;
+    padding-inline-end: 70px;
   }
   .row.compact .cell.actions {
     top: 50%;
     transform: translateY(-50%);
   }
-  /* The preview fades out under the row buttons wherever they show (hover, focus, keyboard cursor, open row). */
+  /* The preview fades out before the action pill wherever actions show (hover, focus, keyboard cursor, open, or flagged). */
   .row:hover .preview,
   .row:focus-within .preview,
   .row.cursor .preview,
-  .row.open .preview {
-    mask-image: linear-gradient(to right, #000 calc(100% - 78px), transparent calc(100% - 62px));
+  .row.open .preview,
+  .row:has(.star.on) .preview {
+    mask-image: linear-gradient(to right, #000 calc(100% - 82px), transparent calc(100% - 66px));
   }
   .row:hover .preview:dir(rtl),
   .row:focus-within .preview:dir(rtl),
   .row.cursor .preview:dir(rtl),
-  .row.open .preview:dir(rtl) {
-    mask-image: linear-gradient(to left, #000 calc(100% - 78px), transparent calc(100% - 62px));
+  .row.open .preview:dir(rtl),
+  .row:has(.star.on) .preview:dir(rtl) {
+    mask-image: linear-gradient(to left, #000 calc(100% - 82px), transparent calc(100% - 66px));
   }
   .star,
   .delete-btn {
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
     margin: 0;
     padding: 0;
-    border: 0;
+    border: 1px solid transparent;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--row-muted, var(--text-secondary));
+    color: var(--text-secondary);
     opacity: 0;
     transition:
       opacity var(--dur-fast) var(--ease),
       color var(--dur-fast) var(--ease),
-      background-color var(--dur-fast) var(--ease);
+      background-color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease);
   }
   .row:hover .star,
+  .row:focus-within .star,
   .row.cursor .star,
   .row.open .star,
   .star.on {
     opacity: 1;
   }
+  .row:hover .delete-btn,
+  .row:focus-within .delete-btn,
+  .row.cursor .delete-btn,
+  .row.open .delete-btn {
+    opacity: 1;
+  }
+  /* Flagged at rest (outside the full action pill): give the star its own subtle backing so it never collides with text. */
+  .row:not(:hover):not(:focus-within):not(.cursor):not(.open) .star.on {
+    background: var(--surface-raised);
+    border-color: var(--border-subtle);
+    box-shadow: var(--btn-shadow);
+  }
   .star:hover {
-    color: var(--row-flag, var(--data-flagged));
+    color: var(--data-flagged);
     background: var(--action-quiet-hover);
   }
   .star.on {
-    color: var(--row-flag, var(--data-flagged));
-  }
-  .row:hover .delete-btn,
-  .row:focus-within .delete-btn {
-    opacity: 1;
+    color: var(--data-flagged);
   }
   .delete-btn:hover {
-    color: var(--row-danger, var(--status-danger));
-    background: var(--row-danger-bg, var(--status-danger-bg));
+    color: var(--status-danger);
+    background: var(--status-danger-bg);
   }
 </style>
