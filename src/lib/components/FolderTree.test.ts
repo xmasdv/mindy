@@ -149,3 +149,21 @@ describe("FolderTree keyboard navigation", () => {
     expect(hover({ accountId: "acc", folder: "Zeta" })).toEqual({ zeta: true, inbox: false });
   });
 });
+
+describe("FolderTree unread counts", () => {
+  it("shows the number on Inbox and Drafts only, and keeps it in the tooltip of every folder", () => {
+    const list = [folder("INBOX", "inbox"), folder("Drafts", "drafts"), folder("Sent", "sent"), folder("Zeta")];
+    render(FolderTree, { nodes: buildFolderTree(list), accountId: "acc", selectedPath: "INBOX", onselect: vi.fn(), unseen: () => 7 });
+    const seen = items().map((el) => ({
+      badge: el.querySelector(".badge")?.textContent ?? null,
+      bold: el.querySelector(".name")!.classList.contains("unread"),
+      tip: el.querySelector(".label")!.getAttribute("title")!.includes("7"),
+    }));
+    expect(seen).toEqual([
+      { badge: "7", bold: false, tip: true },
+      { badge: "7", bold: false, tip: true },
+      { badge: null, bold: false, tip: true },
+      { badge: null, bold: true, tip: true },
+    ]);
+  });
+});

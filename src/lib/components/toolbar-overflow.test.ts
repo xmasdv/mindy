@@ -25,6 +25,15 @@ describe("fitToolbar", () => {
     expect(ids(fitToolbar(row, widths, 90).folded)).toEqual(["replyAll", "forward", "print"]);
   });
 
+  it("always folds menuOnly actions, after the ones that did not fit", () => {
+    const list = [action("reply"), action("mark", { menuOnly: true }), action("archive"), action("print", { menuOnly: true, startsGroup: true })];
+    const wide = fitToolbar(list, widths, Infinity);
+    expect(ids(wide.visible)).toEqual(["reply", "archive"]);
+    expect(ids(wide.folded)).toEqual(["mark", "print"]);
+    expect(ids(fitToolbar(list, { ...widths, archive: 40 }, 85).folded)).toEqual(["archive", "mark", "print"]);
+    expect(menuItemsFor(wide.folded).map((i) => !!i.separator)).toEqual([false, true]);
+  });
+
   it("reserves the overflow button's width only when something folds", () => {
     const exact = 40 * 4;
     expect(fitToolbar(row, widths, exact).folded).toEqual([]);

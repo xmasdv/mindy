@@ -366,24 +366,30 @@ describe("Reader toolbar actions", () => {
     restoreLayout = null;
   });
 
-  it("shows print, export and show original as icon buttons when the bar is unmeasured", () => {
+  it("keeps three everyday actions on the bar and every other one in More actions", async () => {
+    const user = userEvent.setup();
     open(40, "<p>Hi</p>");
     render(Reader);
     const toolbar = screen.getByRole("toolbar", { name: "Message actions" });
-    for (const name of ["Print / Save PDF", "Export .eml", "Show original"]) {
-      expect(within(toolbar).getByRole("button", { name })).toBeTruthy();
+    for (const name of ["Reply", "Archive", "Delete"]) expect(within(toolbar).getByRole("button", { name })).toBeTruthy();
+    await user.click(within(toolbar).getByRole("button", { name: "More actions" }));
+    for (const name of [
+      "Mark", "Reply all", "Forward", "Move to folder", "Report spam", "Print / Save PDF", "Export .eml", "Show original",
+      "Block sender", "Move all from this sender…", "Delete all from this sender",
+    ]) {
+      expect(screen.getByRole("menuitem", { name })).toBeTruthy();
+      expect(within(toolbar).queryByRole("button", { name })).toBeNull();
     }
-    // Nothing folded, so the overflow button is not drawn.
-    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
   });
 
-  it("reflects the show-original toggle with aria-pressed", async () => {
+  it("toggles show original from More actions", async () => {
     const user = userEvent.setup();
     open(41, "<p>Hi</p>");
     render(Reader);
-    expect(screen.getByRole("button", { name: "Show original" }).getAttribute("aria-pressed")).toBe("false");
-    await user.click(screen.getByRole("button", { name: "Show original" }));
-    expect(screen.getByRole("button", { name: "Show original" }).getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Show original" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Show original" })).toBeNull();
   });
 
   it("folds the lowest-priority actions into More actions when the measured bar is narrow", async () => {

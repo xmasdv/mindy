@@ -85,6 +85,7 @@ export const SHORTCUTS: readonly Shortcut[] = build([
   ["forward", "Forward", "Messages", [c("l", ctrl)], ["Ctrl+L"]],
   ["toggleRead", "Mark as read / unread", "Messages", [c("m")], ["M"]],
   ["toggleStar", "Star / unstar", "Messages", [c("s")], ["S"]],
+  ["archive", "Archive", "Messages", [c("e")], ["E"]],
   ["delete", "Delete", "Messages", [c("Delete")], ["Delete"]],
   common.undoMove,
   common.print,

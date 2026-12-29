@@ -35,6 +35,7 @@ export const en = {
   "common.markAsRead": "Mark as read",
   "common.markAsUnread": "Mark as unread",
   "common.notSpam": "Not spam",
+  "common.more": "More",
   "common.moreActions": "More actions",
   "common.attachments": "Attachments",
   "common.withAttachments": "With attachments",

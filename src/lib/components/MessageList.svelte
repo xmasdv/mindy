@@ -254,6 +254,7 @@
   };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const compact = $derived(view.density === "compact");
+  const batch = $derived(mail.selection.selected.size > 1);
   const groups = $derived(groupByDate(mail.selection.visibleMessages));
   const rowCount = $derived(mail.selection.visibleMessages.length);
 
@@ -613,6 +614,7 @@
               message={m}
               rowIndex={item.rowIndex}
               {compact}
+              {batch}
               {showRecipients}
               selected={mail.selection.selected.has(m.id)}
               cursor={mail.selection.cursorKey === m.id}
@@ -626,12 +628,14 @@
               oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
               ontoggleflag={() => void mail.toggleFlagged([m.id])}
               ondelete={() => void mail.requestDelete([m.id])}
+              onarchive={["archive", "drafts"].includes(rowFolderRole(m) ?? "") ? undefined : () => void mail.moveToSpecial("archive", [m.id])}
             />
           {:else}
             <MessageRow
               message={m}
               rowIndex={item.rowIndex}
               {compact}
+              {batch}
               {showRecipients}
               selected={mail.selection.selected.has(m.id)}
               cursor={mail.selection.cursorKey === m.id}
@@ -645,6 +649,7 @@
               oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
               ontoggleflag={() => void mail.toggleFlagged([m.id])}
               ondelete={() => void mail.requestDelete([m.id])}
+              onarchive={["archive", "drafts"].includes(rowFolderRole(m) ?? "") ? undefined : () => void mail.moveToSpecial("archive", [m.id])}
             />
           {/if}
         {/each}

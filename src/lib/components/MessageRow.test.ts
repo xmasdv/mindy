@@ -346,3 +346,33 @@ describe("MessageRow unverified sender list marker", () => {
     }
   });
 });
+
+describe("MessageRow row buttons", () => {
+  const props = {
+    message: makeRow(), rowIndex: 1, compact: false, showRecipients: false, selected: false, cursor: false, open: false, account: null,
+    onpress: () => {}, onchoose: () => {}, oncontext: () => {}, ontoggleflag: () => {}, ondelete: () => {},
+  };
+
+  it("archives from the row, and offers no archive button where it makes no sense", async () => {
+    const onarchive = vi.fn();
+    const { getByRole, rerender, queryByRole } = render(MessageRow, { props: { ...props, onarchive } });
+    await fireEvent.click(getByRole("button", { name: "Archive" }));
+    expect(onarchive).toHaveBeenCalledOnce();
+    await rerender({ ...props, onarchive: undefined });
+    expect(queryByRole("button", { name: "Archive" })).toBeNull();
+    expect(document.querySelector(".delete-btn")).toBeTruthy();
+  });
+
+  it("opens the sender's card from the name only, not from the space beside it", async () => {
+    const onchoose = vi.fn();
+    const openCard = vi.spyOn(contacts, "openCard").mockImplementation(() => {});
+    const { container } = render(MessageRow, { props: { ...props, onchoose } });
+    await fireEvent.click(container.querySelector("span.from")!);
+    expect(openCard).not.toHaveBeenCalled();
+    expect(onchoose).toHaveBeenCalledOnce();
+    await fireEvent.click(container.querySelector(".from-btn")!);
+    expect(openCard).toHaveBeenCalledOnce();
+    expect(onchoose).toHaveBeenCalledOnce();
+    openCard.mockRestore();
+  });
+});
