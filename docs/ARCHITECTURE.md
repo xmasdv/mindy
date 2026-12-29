@@ -231,6 +231,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `send_message` | SMTP send through the account; stores `\Answered` on `message.source` after success and returns `{answered: "stored" \| "failed" \| "none"}`; the copy is appended to Sent except on Gmail and Outlook.com |
 | `send_imip_reply` | Builds an RFC 6047 iMIP `METHOD:REPLY` (`text/plain` + `text/calendar; method=REPLY`) and sends it through the account's SMTP transport; stores `\Answered` on `input.source` when provided and writes nothing to disk |
 | `save_attachment` | Saved path, or `null` if cancelled; the effective name is classified, a risky one is confirmed, and the file is scanned and marked by Windows |
+| `save_inline_image` | Saves an inline message image from the reader via the native save dialog (`<= 25 MiB`, filename sanitized, scanned and marked by Windows); `null` if cancelled |
 | `open_attachment` | Stages the attachment in Mindy's temp folder, scans it and opens it with the default app; risky types are refused |
 | `pick_attachments` | `{path, name, size}[]` from the native file picker (empty if cancelled) |
 | `describe_attachments` | `{path, name, size}[]` for files dropped on the composer |

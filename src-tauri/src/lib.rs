@@ -402,6 +402,7 @@ pub fn run() {
             commands::outgoing::send_message,
             commands::outgoing::send_imip_reply,
             commands::attachments::save_attachment,
+            commands::attachments::save_inline_image,
             commands::attachments::open_attachment,
             commands::outgoing::pick_attachments,
             commands::outgoing::describe_attachments,

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Right-click menu on inline images in the message reader:** right-clicking any loaded inline image (including in conversations, standalone message windows, and images wrapped in links) now opens Mindy's menu with **Copy image** (in-memory PNG copy with zero extra network fetches) and **Save image as…** (native save dialog with filename sanitization and Windows Attachment Manager / Mark-of-the-Web safety checks).
+
 ### Changed
 
 - **Polished Settings sections across all six themes:** stretched Appearance theme swatch grids to full width and clipped split-preview pills cleanly inside `System` and `Cristal` cards, upgraded section-header actions (`+ Add account`, `Optimize signatures`, `+ New signature`, `+ New identity`, `+ New rule`) to tactile compact secondary buttons, wrapped the Rules account selector and empty state in cards, updated the reorder hint glyph to `⋮`, styled destructive Privacy actions with danger emphasis, and updated About to display the current teal Mindy app icon.

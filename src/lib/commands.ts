@@ -86,6 +86,7 @@ export const API_COMMANDS = [
   "send_message",
   "send_imip_reply",
   "save_attachment",
+  "save_inline_image",
   "open_attachment",
   "pick_attachments",
   "describe_attachments",
