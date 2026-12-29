@@ -316,15 +316,17 @@
 
       {#if imagesBlocked}
         <div class="notice" role="status">
-          <Icon name="imageOff" size={14} />
+          <div class="notice-lead">
+            <Icon name="imageOff" size={15} />
+            <span class="notice-text">{imagesOffered ? t("reader.imagesBlocked") : t("reader.imagesJunkBlocked")}</span>
+          </div>
           {#if imagesOffered}
-            <span class="notice-text">{t("reader.imagesBlocked")}</span>
-            <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>{t("common.showImages")}</button>
-            {#if senderEmail}
-              <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>{t("reader.alwaysShowFrom", { email: senderEmail })}</button>
-            {/if}
-          {:else}
-            <span class="notice-text">{t("reader.imagesJunkBlocked")}</span>
+            <div class="notice-actions">
+              <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>{t("common.showImages")}</button>
+              {#if senderEmail}
+                <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>{t("reader.alwaysShowFrom", { email: senderEmail })}</button>
+              {/if}
+            </div>
           {/if}
         </div>
       {/if}
@@ -690,22 +692,45 @@
   .notice {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px 12px;
     margin: var(--space-3) 0 0;
-    padding: 6px 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     background: var(--status-warning-bg);
     color: var(--status-warning);
     font-size: var(--text-sm);
   }
+  .notice-lead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 200px;
+  }
+  .notice-lead :global(svg) {
+    flex: none;
+  }
   .notice-text {
-    flex: 1 1 auto;
+    min-width: 0;
+    line-height: 1.35;
+  }
+  .notice-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-inline-start: auto;
+    max-width: 100%;
   }
   .btn.small {
     min-height: 26px;
-    padding: 2px 10px;
+    padding: 3px 10px;
+    border-radius: var(--radius-md);
     font-size: var(--text-sm);
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 100%;

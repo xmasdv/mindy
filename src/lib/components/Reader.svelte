@@ -468,15 +468,17 @@
 
           {#if imagesBlocked}
             <div class="notice" role="status">
-              <Icon name="imageOff" size={14} />
+              <div class="notice-lead">
+                <Icon name="imageOff" size={15} />
+                <span class="notice-text">{imagesOffered ? t("reader.imagesBlocked") : t("reader.imagesJunkBlocked")}</span>
+              </div>
               {#if imagesOffered}
-                <span class="notice-text">{t("reader.imagesBlocked")}</span>
-                <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>{t("common.showImages")}</button>
-                {#if senderEmail}
-                  <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>{t("reader.alwaysShowFrom", { email: senderEmail })}</button>
-                {/if}
-              {:else}
-                <span class="notice-text">{t("reader.imagesJunkBlocked")}</span>
+                <div class="notice-actions">
+                  <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>{t("common.showImages")}</button>
+                  {#if senderEmail}
+                    <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>{t("reader.alwaysShowFrom", { email: senderEmail })}</button>
+                  {/if}
+                </div>
               {/if}
             </div>
           {/if}
@@ -575,19 +577,31 @@
   .tb {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
-    min-height: 32px;
-    padding: 0 10px;
-    border: 0;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0 9px;
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
     background: transparent;
     color: var(--text-secondary);
     font-size: var(--text-sm);
+    font-weight: 500;
     white-space: nowrap;
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease),
+      transform var(--dur-fast) var(--ease);
   }
   .tb:hover:not(:disabled) {
-    background: var(--surface-sunken);
+    background: var(--action-quiet-hover);
+    border-color: var(--border-subtle);
     color: var(--text-primary);
+  }
+  .tb:active:not(:disabled) {
+    transform: scale(0.96);
   }
   .tb:focus-visible {
     outline: 2px solid var(--border-focus);
@@ -597,9 +611,13 @@
     opacity: 0.45;
   }
   .tb.active {
-    color: var(--status-warning);
+    background: var(--selection-rest);
+    border-color: var(--border-subtle);
+    color: var(--data-flagged);
   }
   .tb.danger:hover:not(:disabled) {
+    background: var(--status-danger-bg);
+    border-color: var(--status-danger-border);
     color: var(--status-danger);
   }
   .tb[data-more] {
@@ -609,11 +627,15 @@
     .lbl {
       display: none;
     }
+    .tb {
+      padding: 0 6px;
+    }
   }
   .sep {
+    flex: none;
     width: 1px;
-    height: 18px;
-    margin: 0 6px;
+    height: 16px;
+    margin: 0 4px;
     background: var(--border-default);
   }
   .grow {
@@ -794,22 +816,45 @@
   .notice {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px 12px;
     margin: var(--space-3) 0 0;
-    padding: 6px 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     background: var(--status-warning-bg);
     color: var(--status-warning);
     font-size: var(--text-sm);
   }
+  .notice-lead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 200px;
+  }
+  .notice-lead :global(svg) {
+    flex: none;
+  }
   .notice-text {
-    flex: 1 1 auto;
+    min-width: 0;
+    line-height: 1.35;
+  }
+  .notice-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-inline-start: auto;
+    max-width: 100%;
   }
   .btn.small {
     min-height: 26px;
-    padding: 2px 10px;
+    padding: 3px 10px;
+    border-radius: var(--radius-md);
     font-size: var(--text-sm);
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 100%;

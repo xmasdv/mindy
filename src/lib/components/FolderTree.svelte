@@ -10,6 +10,8 @@
     nodes: FolderNode[];
     accountId: string;
     selectedPath: string | null;
+    /** Folder path whose options menu is currently open (keeps its trigger visible). */
+    openOptionsPath?: string | null;
     onselect: (path: string) => void;
     /** Unread count for a folder path; 0 hides the badge. */
     unseen?: (path: string) => number;
@@ -18,7 +20,7 @@
     /** The folder a dragged message is hovering over (highlighted as a drop target). */
     dragHover?: Location | null;
   }
-  let { nodes, accountId, selectedPath, onselect, unseen, onoptions, onexpand, dragHover = null }: Props = $props();
+  let { nodes, accountId, selectedPath, openOptionsPath = null, onselect, unseen, onoptions, onexpand, dragHover = null }: Props = $props();
 
   // WAI-ARIA tree: one tab stop (roving tabindex on the treeitems), arrows/Home/End/Enter/typeahead,
   // Shift+F10 or the Menu key opens the folder menu.
@@ -188,6 +190,7 @@
               tabindex="-1"
               aria-label={t("folderTree.optionsFor", { label })}
               aria-haspopup="menu"
+              aria-expanded={openOptionsPath === node.folder.path}
               onclick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 if (node.folder) onoptions?.(node.folder, rect.left, rect.bottom + 4);
@@ -220,7 +223,7 @@
     align-items: center;
     gap: 2px;
     margin: 1px 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     transition: background-color var(--dur-fast) var(--ease);
   }
   .row:hover {
@@ -269,18 +272,22 @@
     align-items: center;
     gap: var(--space-2);
     min-height: 32px;
-    padding: 0 8px 0 2px;
+    padding: 0 4px 0 2px;
     border: 0;
     background: transparent;
     color: var(--nav-text);
     font-size: var(--text-body);
+    font-weight: 500;
     text-align: start;
+    transition: color var(--dur-fast) var(--ease);
   }
   .label :global(svg) {
     color: var(--folder-icon, var(--nav-text-secondary));
+    transition: color var(--dur-fast) var(--ease);
   }
   .selected .label {
     color: var(--nav-selected-text);
+    font-weight: 600;
   }
   .selected .label :global(svg) {
     color: var(--nav-selected-icon);
@@ -304,12 +311,25 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
+    margin-inline-end: 2px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--nav-text);
+    color: var(--nav-text-secondary);
+    opacity: 0;
+    transition:
+      opacity var(--dur-fast) var(--ease),
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .row:hover .options,
+  .row:focus-within .options,
+  .item:focus-visible > .row .options,
+  .options:focus-visible,
+  .options[aria-expanded="true"] {
+    opacity: 1;
   }
   .options:hover { background: var(--nav-hover); color: var(--nav-text); }
   .row.selected .options { color: var(--nav-selected-text); }
