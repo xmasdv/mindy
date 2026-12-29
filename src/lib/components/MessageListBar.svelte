@@ -367,7 +367,7 @@
   }
   h1.title {
     flex: 0 1 auto;
-    max-width: 40%;
+    max-width: 50%;
     margin: 0;
     font-size: var(--text-lg);
     font-weight: 600;

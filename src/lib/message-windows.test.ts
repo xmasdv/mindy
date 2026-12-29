@@ -36,6 +36,12 @@ const refB: MessageRef = {
   uid: 55,
 };
 
+/** Runs (or opens the submenu of) an action that lives in the toolbar's "···" menu. */
+async function fromMore(name: string) {
+  await fireEvent.click(screen.getByRole("button", { name: t("common.moreActions") }));
+  await fireEvent.click(await screen.findByRole("menuitem", { name }));
+}
+
 describe("message route encoding and parsing", () => {
   it("round-trips a MessageRef with reserved characters through percent-encoding", () => {
     const route = buildMessageRoute(refA);
@@ -235,8 +241,8 @@ describe("MessageWindow reply and forward routing", () => {
     await vi.waitFor(() => expect((replyBtn as HTMLButtonElement).disabled).toBe(false));
 
     await fireEvent.click(replyBtn);
-    await fireEvent.click(screen.getByRole("button", { name: t("compose.title.replyAll") }));
-    await fireEvent.click(screen.getByRole("button", { name: t("compose.title.forward") }));
+    await fromMore(t("compose.title.replyAll"));
+    await fromMore(t("compose.title.forward"));
 
     expect(openCompose).toHaveBeenNthCalledWith(1, refA.accountId, {
       mode: "reply",
@@ -322,11 +328,10 @@ describe("MessageWindow flags, reading mode, and move failure handling", () => {
     const notify = vi.spyOn(messageWindows, "notifyMailChanged").mockResolvedValue();
 
     render(MessageWindow, { props: { ref: refA, onclose: vi.fn() } });
-    const markBtn = await screen.findByRole("button", { name: t("reader.mark") });
     await vi.waitFor(() => expect(setFlag).toHaveBeenCalledWith([refA], "seen", false));
     expect(notify).not.toHaveBeenCalled();
 
-    await fireEvent.click(markBtn);
+    await fromMore(t("reader.mark"));
     expect(await screen.findByRole("menuitem", { name: t("messageList.menu.markRead") })).toBeTruthy();
 
     await vi.advanceTimersByTimeAsync(2000);
@@ -344,10 +349,10 @@ describe("MessageWindow flags, reading mode, and move failure handling", () => {
     const notify = vi.spyOn(messageWindows, "notifyMailChanged").mockResolvedValue();
 
     render(MessageWindow, { props: { ref: refA, onclose: vi.fn() } });
-    const markBtn = await screen.findByRole("button", { name: t("reader.mark") });
-    await vi.waitFor(() => expect((markBtn as HTMLButtonElement).disabled).toBe(false));
+    const replyBtn = await screen.findByRole("button", { name: t("compose.title.reply") });
+    await vi.waitFor(() => expect((replyBtn as HTMLButtonElement).disabled).toBe(false));
 
-    await fireEvent.click(markBtn);
+    await fromMore(t("reader.mark"));
     await fireEvent.click(await screen.findByRole("menuitem", { name: t("common.markAsUnread") }));
     await vi.waitFor(() => expect(setFlag).toHaveBeenCalledWith([refA], "seen", false));
     notify.mockClear();
@@ -360,7 +365,7 @@ describe("MessageWindow flags, reading mode, and move failure handling", () => {
     expect(notify).not.toHaveBeenCalled();
     expect(setFlag).toHaveBeenCalledWith([refA], "seen", false);
 
-    await fireEvent.click(markBtn);
+    await fromMore(t("reader.mark"));
     expect(await screen.findByRole("menuitem", { name: t("messageList.menu.markRead") })).toBeTruthy();
   });
 
@@ -380,10 +385,10 @@ describe("MessageWindow flags, reading mode, and move failure handling", () => {
     const onclose = vi.fn();
 
     render(MessageWindow, { props: { ref: refA, onclose } });
-    const moveBtn = await screen.findByRole("button", { name: t("common.move") });
-    await vi.waitFor(() => expect((moveBtn as HTMLButtonElement).disabled).toBe(false));
+    const replyBtn = await screen.findByRole("button", { name: t("compose.title.reply") });
+    await vi.waitFor(() => expect((replyBtn as HTMLButtonElement).disabled).toBe(false));
 
-    await fireEvent.click(moveBtn);
+    await fromMore(t("reader.moveToFolder"));
     const targetItem = await screen.findByRole("menuitem", { name: "CustomBox" });
     await fireEvent.click(targetItem);
 
@@ -408,10 +413,10 @@ describe("MessageWindow flags, reading mode, and move failure handling", () => {
     const onclose = vi.fn();
 
     render(MessageWindow, { props: { ref: refA, onclose } });
-    const moveBtn = await screen.findByRole("button", { name: t("common.move") });
-    await vi.waitFor(() => expect((moveBtn as HTMLButtonElement).disabled).toBe(false));
+    const replyBtn = await screen.findByRole("button", { name: t("compose.title.reply") });
+    await vi.waitFor(() => expect((replyBtn as HTMLButtonElement).disabled).toBe(false));
 
-    await fireEvent.click(moveBtn);
+    await fromMore(t("reader.moveToFolder"));
     const targetItem = await screen.findByRole("menuitem", { name: "CustomBox" });
     await fireEvent.click(targetItem);
 

@@ -45,18 +45,18 @@
     <span class="count">{t("selection.count", { count })}</span>
     {#if scopeText}<span class="scope">{scopeText}</span>{/if}
   </div>
-  <button class="tb" type="button" title={t("common.archive")} disabled={busy} onclick={() => mail.moveToSpecial("archive")}><Icon name="archive" size={16} /><span class="lbl">{t("common.archive")}</span></button>
+  <button class="tb" type="button" title={t("common.archive")} disabled={busy} onclick={() => mail.moveToSpecial("archive")}><Icon name="archive" size={18} /><span class="lbl">{t("common.archive")}</span></button>
   {#if spam.spam}
-    <button class="tb" type="button" title={t("selection.spamTitle")} disabled={busy} onclick={() => mail.reportSpam(true)}><Icon name="junk" size={16} /><span class="lbl">{t("selection.spam")}</span></button>
+    <button class="tb" type="button" title={t("selection.spamTitle")} disabled={busy} onclick={() => mail.reportSpam(true)}><Icon name="junk" size={18} /><span class="lbl">{t("selection.spam")}</span></button>
   {/if}
   {#if spam.notSpam}
-    <button class="tb" type="button" title={t("common.notSpam")} disabled={busy} onclick={() => mail.reportSpam(false)}><Icon name="junk" size={16} /><span class="lbl">{t("common.notSpam")}</span></button>
+    <button class="tb" type="button" title={t("common.notSpam")} disabled={busy} onclick={() => mail.reportSpam(false)}><Icon name="junk" size={18} /><span class="lbl">{t("common.notSpam")}</span></button>
   {/if}
-  <button class="tb" type="button" title={t("common.markAsRead")} aria-label={t("common.markAsRead")} disabled={mail.selection.batchBusy} onclick={() => mail.setSeen([...mail.selection.selected], true)}><Icon name="check" size={16} /><span class="lbl">{t("selection.read")}</span></button>
-  <button class="tb" type="button" title={t("common.markAsUnread")} aria-label={t("common.markAsUnread")} disabled={mail.selection.batchBusy} onclick={() => mail.setSeen([...mail.selection.selected], false)}><Icon name="mail" size={16} /><span class="lbl">{t("selection.unread")}</span></button>
-  <button class="tb" type="button" title={t("common.moveTo")} aria-label={t("common.moveTo")} aria-haspopup="menu" disabled={mail.selection.batchBusy} onclick={openMove}><Icon name="move" size={16} /><span class="lbl">{t("common.moveTo")}</span></button>
-  <button class="tb danger" type="button" title={t("common.deleteShortcut")} aria-label={t("common.delete")} disabled={mail.selection.batchBusy} onclick={() => mail.requestDelete()}><Icon name="trash" size={16} /><span class="lbl">{t("common.delete")}</span></button>
-  <button class="tb" type="button" title={t("selection.clearTitle")} aria-label={t("selection.clear")} onclick={() => mail.clearSelection()}><Icon name="x" size={16} /></button>
+  <button class="tb" type="button" title={t("common.markAsRead")} aria-label={t("common.markAsRead")} disabled={mail.selection.batchBusy} onclick={() => mail.setSeen([...mail.selection.selected], true)}><Icon name="check" size={18} /><span class="lbl">{t("selection.read")}</span></button>
+  <button class="tb" type="button" title={t("common.markAsUnread")} aria-label={t("common.markAsUnread")} disabled={mail.selection.batchBusy} onclick={() => mail.setSeen([...mail.selection.selected], false)}><Icon name="mail" size={18} /><span class="lbl">{t("selection.unread")}</span></button>
+  <button class="tb" type="button" title={t("common.moveTo")} aria-label={t("common.moveTo")} aria-haspopup="menu" disabled={mail.selection.batchBusy} onclick={openMove}><Icon name="move" size={18} /><span class="lbl">{t("common.moveTo")}</span></button>
+  <button class="tb danger" type="button" title={t("common.deleteShortcut")} aria-label={t("common.delete")} disabled={mail.selection.batchBusy} onclick={() => mail.requestDelete()}><Icon name="trash" size={18} /><span class="lbl">{t("common.delete")}</span></button>
+  <button class="tb" type="button" title={t("selection.clearTitle")} aria-label={t("selection.clear")} onclick={() => mail.clearSelection()}><Icon name="x" size={18} /></button>
 </div>
 
 {#if menu}
@@ -64,15 +64,17 @@
 {/if}
 
 <style>
+  /* A solid band in the primary colour: acting on several messages must not look like the one-message buttons of the reader. */
   .batch {
     container-type: inline-size;
     display: flex;
     align-items: center;
     flex-wrap: nowrap;
-    gap: 2px;
     height: 48px;
     flex: none;
-    padding: 0 var(--space-2);
+    padding: 0 var(--space-1);
+    background: var(--action-primary);
+    color: var(--action-primary-text);
     font-size: var(--text-sm);
   }
   .summary {
@@ -80,7 +82,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    padding-inline-start: var(--space-1);
+    padding-inline-start: var(--space-2);
   }
   .count {
     overflow: hidden;
@@ -93,34 +95,34 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--text-xs);
-    color: var(--text-secondary);
   }
   .tb {
     flex: none;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 30px;
-    padding: 0 8px;
+    min-height: 34px;
+    padding: 0 7px;
     border: 0;
     border-radius: var(--radius-md);
     background: transparent;
-    color: var(--text-secondary);
+    color: inherit;
     font-size: var(--text-sm);
+    font-weight: 600;
     white-space: nowrap;
   }
   .tb:hover:not(:disabled) {
-    background: var(--surface-sunken);
-    color: var(--text-primary);
+    background: color-mix(in srgb, currentColor 18%, transparent);
   }
   .tb:focus-visible {
-    outline: 2px solid var(--border-focus);
+    outline: 2px solid currentColor;
     outline-offset: -2px;
   }
   .tb:disabled {
-    color: var(--text-disabled);
+    opacity: 0.5;
   }
   .tb.danger:hover:not(:disabled) {
+    background: var(--surface-base);
     color: var(--status-danger);
   }
   /* Icon-only unless every label fits on the one row. */

@@ -13,7 +13,7 @@
     /** Folder path whose options menu is currently open (keeps its trigger visible). */
     openOptionsPath?: string | null;
     onselect: (path: string) => void;
-    /** Unread count for a folder path; 0 hides the badge. */
+    /** Unread count for a folder path. Inbox and Drafts show the number, your own folders turn bold, and the tooltip always gives it. */
     unseen?: (path: string) => number;
     onoptions?: (folder: Folder, x: number, y: number) => void;
     onexpand?: (paths: string[]) => void;
@@ -129,6 +129,9 @@
       {@const role = node.folder ? folderRole(node.folder) : null}
       {@const label = labelOf(node)}
       {@const selectable = !!node.folder?.selectable}
+      {@const unread = node.folder ? (unseen?.(node.folder.path) ?? 0) : 0}
+      {@const counted = role === "inbox" || role === "drafts"}
+      {@const hint = (node.folder?.path ?? node.key) + (unread ? ` · ${t("common.unreadCount", { count: unread })}` : "")}
       {@const hasChildren = node.children.length > 0}
       {@const isOpen = !collapsed[node.key]}
       <li
@@ -172,15 +175,15 @@
             tabindex="-1"
             style:--folder-icon="var(--folder-icon-{(role && ROLE_ICONS[role]) || 'folder'})"
             disabled={!selectable}
-            title={node.folder?.path ?? node.key}
+            title={hint}
             onclick={() => node.folder && onselect(node.folder.path)}
             data-move-account={selectable ? accountId : undefined}
             data-move-folder={selectable ? node.folder?.path : undefined}
           >
             <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
-            <span class="name" title={node.folder?.path ?? node.key}>{label}</span>
-            {#if node.folder && unseen?.(node.folder.path)}
-              <span class="badge num" aria-label={t("common.unreadCount", { count: unseen(node.folder.path) })}>{unseen(node.folder.path)}</span>
+            <span class={["name", unread > 0 && role === null && "unread"]} title={hint}>{label}</span>
+            {#if unread && counted}
+              <span class="badge num" aria-label={t("common.unreadCount", { count: unread })}>{unread}</span>
             {/if}
           </button>
           {#if node.folder && onoptions}
@@ -270,9 +273,9 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 6px;
     min-height: 32px;
-    padding: 0 4px 0 2px;
+    padding: 0 6px 0 2px;
     border: 0;
     background: transparent;
     color: var(--nav-text);
@@ -287,13 +290,11 @@
   }
   .selected .label {
     color: var(--nav-selected-text);
-    font-weight: 600;
   }
   .selected .label :global(svg) {
     color: var(--nav-selected-icon);
   }
   .selected .badge {
-    background: var(--nav-selected-badge);
     color: var(--nav-selected-text);
   }
   .label:disabled {
@@ -307,8 +308,10 @@
     outline: 2px solid var(--nav-focus);
     outline-offset: -2px;
   }
+  /* Over the badge, not beside it: a hidden button must not take width from the folder name. */
   .options {
-    flex: none;
+    position: absolute;
+    inset-inline-end: 0;
     display: grid;
     place-items: center;
     width: 26px;
@@ -331,6 +334,11 @@
   .options[aria-expanded="true"] {
     opacity: 1;
   }
+  .row:has(.options):hover .badge,
+  .row:has(.options:focus-visible, .options[aria-expanded="true"]) .badge,
+  .item:focus-visible > .row:has(.options) .badge {
+    visibility: hidden;
+  }
   .options:hover { background: var(--nav-hover); color: var(--nav-text); }
   .row.selected .options { color: var(--nav-selected-text); }
   .row.selected .options:hover { background: var(--nav-selected-badge); color: var(--nav-selected-text); }
@@ -341,13 +349,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .name.unread {
+    font-weight: 700;
+  }
   .badge {
     flex: none;
-    min-width: 18px;
-    padding: 0 6px;
     border-radius: var(--radius-pill);
-    background: var(--nav-badge);
-    color: var(--nav-badge-text);
+    color: var(--nav-text-secondary);
     font-size: var(--text-xs);
     font-weight: 600;
     text-align: center;

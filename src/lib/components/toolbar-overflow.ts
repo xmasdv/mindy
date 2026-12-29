@@ -29,7 +29,14 @@ export interface ToolbarAction {
   submenu?: MenuItem[];
   /** A divider between groups; it has no button. */
   separator?: boolean;
+  /** Always lives in "···", whatever the width, so the bar only holds the everyday actions. */
+  menuOnly?: boolean;
+  /** Starts a new group: a divider is drawn above it in the "···" menu. */
+  startsGroup?: boolean;
 }
+
+/** Key of the "···" button in the measured widths. */
+export const MORE_KEY = "···";
 
 /** Pixels reserved for the "···" button (icon + padding) plus its flex gap. */
 export const MORE_BUTTON_WIDTH = 39;
@@ -48,24 +55,28 @@ export interface ToolbarLayout {
 /**
  * Keeps the longest priority prefix of `actions` that fits `budget` px; the rest fold into "···".
  * "···" is reserved only when something folds. A divider with no visible action after it is dropped.
+ * `menuOnly` actions are always folded, after the ones that did not fit.
  * `widths` maps an action id to its measured width (defaults for unknown ids). `Infinity` means unmeasured: show all.
  */
 export function fitToolbar(actions: ToolbarAction[], widths: Record<string, number>, budget: number): ToolbarLayout {
   const widthOf = (a: ToolbarAction) => (a.separator ? SEPARATOR_WIDTH : (widths[a.id] ?? DEFAULT_BUTTON_WIDTH));
-  const total = actions.reduce((sum, a) => sum + widthOf(a), 0);
-  let keep = actions.length;
+  const always = actions.filter((a) => a.menuOnly);
+  const bar = actions.filter((a) => !a.menuOnly);
+  const more = widths[MORE_KEY] ?? MORE_BUTTON_WIDTH;
+  const total = (always.length ? more : 0) + bar.reduce((sum, a) => sum + widthOf(a), 0);
+  let keep = bar.length;
   if (total > budget) {
     keep = 0;
-    let used = MORE_BUTTON_WIDTH;
-    for (let i = 0; i < actions.length; i++) {
-      used += widthOf(actions[i]!);
+    let used = more;
+    for (let i = 0; i < bar.length; i++) {
+      used += widthOf(bar[i]!);
       if (used > budget) break;
       keep = i + 1;
     }
   }
-  const shown = actions.slice(0, keep);
+  const shown = bar.slice(0, keep);
   const visible = shown.filter((a, i) => !a.separator || (i + 1 < shown.length && !shown[i + 1]!.separator));
-  const folded = actions.slice(keep).filter((a) => !a.separator);
+  const folded = [...bar.slice(keep).filter((a) => !a.separator), ...always];
   return { visible, folded };
 }
 
@@ -73,8 +84,8 @@ export function fitToolbar(actions: ToolbarAction[], widths: Record<string, numb
 export function menuItemsFor(folded: ToolbarAction[]): MenuItem[] {
   return folded.map((a): MenuItem =>
     a.submenu
-      ? { label: a.menuLabel ?? a.label, icon: a.icon, disabled: a.disabled, submenu: a.submenu }
-      : { label: a.menuLabel ?? a.label, icon: a.icon, disabled: a.disabled, danger: a.danger, run: a.run },
+      ? { label: a.menuLabel ?? a.label, icon: a.icon, disabled: a.disabled, separator: a.startsGroup, submenu: a.submenu }
+      : { label: a.menuLabel ?? a.label, icon: a.icon, disabled: a.disabled, danger: a.danger, separator: a.startsGroup, run: a.run },
   );
 }
 
@@ -83,7 +94,7 @@ const GAP = 2;
 
 /**
  * Reads the bar's free width and the rendered action widths. Elements marked `data-action` are measured,
- * `data-divider` and `data-more` have fixed widths, `data-grow` only takes its gap, and everything else is fixed chrome.
+ * `data-more` is measured under MORE_KEY, `data-divider` has a fixed width, `data-grow` only takes its gap, and everything else is fixed chrome.
  */
 export function measureToolbar(bar: HTMLElement): { budget: number; widths: Record<string, number> } {
   // A missing or non-pixel value reads as 0, so the budget is always a finite number.
@@ -96,7 +107,9 @@ export function measureToolbar(bar: HTMLElement): { budget: number; widths: Reco
     const id = child.dataset.action;
     if (id !== undefined) {
       widths[id] = child.offsetWidth + GAP;
-    } else if ("divider" in child.dataset || "more" in child.dataset) {
+    } else if ("more" in child.dataset) {
+      widths[MORE_KEY] = child.offsetWidth + GAP;
+    } else if ("divider" in child.dataset) {
       // Fixed width; accounted for by the layout.
     } else if ("grow" in child.dataset) {
       chrome += GAP;
