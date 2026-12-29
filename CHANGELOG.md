@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-29
+
 ### Added
 
 - **Archive with <kbd>E</kbd>:** archives the open or selected messages from the keyboard and opens the next one, as <kbd>Del</kbd> already did. It never acts while you type.
@@ -527,7 +529,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/xmasdv/mindy/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/xmasdv/mindy/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/xmasdv/mindy/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/xmasdv/mindy/compare/v1.6.0...v1.7.0
