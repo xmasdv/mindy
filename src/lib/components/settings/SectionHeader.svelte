@@ -15,15 +15,18 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    min-height: 32px;
-    margin: var(--space-4) 0 var(--space-2);
+    min-height: 30px;
+    margin: var(--space-5) 0 var(--space-2);
+  }
+  .section-head:first-child {
+    margin-top: 0;
   }
   .section-title {
     margin: 0;
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     color: var(--text-secondary);
     overflow-wrap: anywhere;
   }

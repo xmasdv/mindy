@@ -286,17 +286,18 @@
   .editor h4 {
     margin: 0;
     font-size: var(--text-md);
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
   .item {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
+    padding: 14px 18px;
   }
   .swatch {
     flex: none;
-    width: 14px;
+    width: 6px;
     height: 36px;
     border-radius: var(--radius-pill);
   }
@@ -308,7 +309,9 @@
     min-width: 0;
   }
   .name {
+    font-size: 13.5px;
     font-weight: 600;
+    line-height: 1.35;
   }
   .name,
   .sub {
@@ -317,15 +320,24 @@
     white-space: nowrap;
   }
   .sub {
+    font-size: var(--text-sm);
     color: var(--text-secondary);
   }
   .icon {
     flex: none;
+    min-height: 30px;
+    width: 30px;
+    padding: 0;
   }
   .editor {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+    padding: 18px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    background: var(--surface-raised);
+    box-shadow: var(--card-shadow);
   }
   fieldset {
     margin: 0;
@@ -335,7 +347,9 @@
   }
   legend {
     padding: 0 var(--space-1);
+    font-size: var(--text-sm);
     font-weight: 600;
+    color: var(--text-secondary);
   }
   .grid {
     display: grid;
@@ -350,5 +364,6 @@
   .actions {
     display: flex;
     gap: var(--space-2);
+    padding-top: var(--space-1);
   }
 </style>

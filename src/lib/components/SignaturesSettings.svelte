@@ -474,13 +474,17 @@
     min-width: 0;
     cursor: pointer;
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-base);
-    transition: border-color var(--dur-fast) var(--ease);
+    border-radius: var(--radius-card);
+    background: var(--surface-raised);
+    box-shadow: var(--card-shadow);
+    transition:
+      border-color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
   }
   .sig:hover,
   .sig:focus-within {
     border-color: var(--border-strong);
+    box-shadow: var(--btn-shadow-hover);
   }
   .sig-head {
     display: flex;
@@ -551,7 +555,7 @@
     grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-2) var(--space-4);
+    padding: 12px 18px;
   }
   .tr + .tr {
     border-top: 1px solid var(--border-subtle);
@@ -627,26 +631,35 @@
   .mode-switch {
     display: inline-flex;
     align-self: flex-start;
-    padding: 2px;
+    padding: 3px;
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-subtle);
+    border-radius: calc(var(--radius-md) + 2px);
+    background: var(--surface-sunken);
     gap: 2px;
   }
   .mode-btn {
-    padding: 4px 12px;
+    padding: 5px 12px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: calc(var(--radius-md) - 1px);
     background: transparent;
     color: var(--text-secondary);
     font-size: var(--text-sm);
     font-weight: 500;
     cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
+  }
+  .mode-btn:hover:not(:disabled):not(.active) {
+    color: var(--text-primary);
+    background: var(--action-quiet-hover);
   }
   .mode-btn.active {
-    background: var(--surface-base);
+    background: var(--surface-raised);
     color: var(--text-primary);
-    box-shadow: var(--overlay-shadow);
+    font-weight: 600;
+    box-shadow: var(--btn-shadow);
   }
   .mode-btn:disabled {
     opacity: 0.45;

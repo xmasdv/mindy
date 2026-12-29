@@ -59,59 +59,67 @@
 
 <Modal labelledby="{uid}-title" width="880px" onrequestclose={onclose}>
   <div class="dialog">
-    <header>
-      <h2 id="{uid}-title">{t("sidebar.settings")}</h2>
-      <button class="icon-btn" type="button" aria-label={t("common.close")} onclick={onclose}><Icon name="x" /></button>
-    </header>
     <div class="layout">
-      <ThemedSelect class="compact-nav" variant="field" label={t("settings.category")} value={current} options={SETTINGS_CATEGORIES.map((c) => ({ value: c, label: t(META[c].titleKey) }))} onchange={(v) => select(v as SettingsCategory)} />
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the nav only adds arrow-key movement between its real buttons -->
-      <nav class="nav" aria-label={t("settings.categories")} onkeydown={onnavkeydown} use:scrollEdge>
-        {#each SETTINGS_CATEGORIES as c (c)}
-          <button
-            type="button"
-            id={`settings-tab-${c}`}
-            class={["item", current === c && "active"]}
-            aria-current={current === c ? "page" : undefined}
-            tabindex={current === c ? 0 : -1}
-            onclick={() => select(c)}
-          >
-            <Icon name={META[c].icon} size={16} />
-            <span>{t(META[c].titleKey)}</span>
-          </button>
-        {/each}
-      </nav>
-      <main class="pane" aria-labelledby="settings-pane-title" use:scrollEdge>
-        <h3 id="settings-pane-title">{t(META[current].titleKey)}</h3>
-        <p class="desc">{t(META[current].descKey)}</p>
-        {#if current === "accounts"}
-          <AccountsSettings />
-        {:else if current === "general"}
-          <GeneralSettings />
-        {:else if current === "appearance"}
-          <AppearanceSettings />
-        {:else if current === "reading"}
-          <ReadingSettings />
-        {:else if current === "notifications"}
-          <NotificationSettings />
-        {:else if current === "composing"}
-          <div class="stack">
-            <AttachmentCheckSettings />
-            <SignaturesSettings />
-            <IdentitiesSettings />
-            <PhoneCountrySettings />
-            <AddOnReplySettings />
+      <aside class="sidebar-col">
+        <div class="sidebar-head">
+          <h2 id="{uid}-title">{t("sidebar.settings")}</h2>
+        </div>
+        <ThemedSelect class="compact-nav" variant="field" label={t("settings.category")} value={current} options={SETTINGS_CATEGORIES.map((c) => ({ value: c, label: t(META[c].titleKey) }))} onchange={(v) => select(v as SettingsCategory)} />
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the nav only adds arrow-key movement between its real buttons -->
+        <nav class="nav" aria-label={t("settings.categories")} onkeydown={onnavkeydown} use:scrollEdge>
+          {#each SETTINGS_CATEGORIES as c (c)}
+            <button
+              type="button"
+              id={`settings-tab-${c}`}
+              class={["item", current === c && "active"]}
+              aria-current={current === c ? "page" : undefined}
+              tabindex={current === c ? 0 : -1}
+              onclick={() => select(c)}
+            >
+              <span class="item-ico" aria-hidden="true"><Icon name={META[c].icon} size={16} /></span>
+              <span>{t(META[c].titleKey)}</span>
+            </button>
+          {/each}
+        </nav>
+      </aside>
+      <div class="content-col">
+        <header class="pane-head">
+          <div class="pane-titles">
+            <h3 id="settings-pane-title">{t(META[current].titleKey)}</h3>
+            <p class="desc">{t(META[current].descKey)}</p>
           </div>
-        {:else if current === "rules"}
-          <RulesSettings />
-        {:else if current === "privacy"}
-          <PrivacySettings />
-        {:else if current === "updates"}
-          <UpdateSettings />
-        {:else}
-          <AboutSettings />
-        {/if}
-      </main>
+          <button class="icon-btn close-btn" type="button" aria-label={t("common.close")} onclick={onclose}><Icon name="x" size={16} /></button>
+        </header>
+        <main class="pane" aria-labelledby="settings-pane-title" use:scrollEdge>
+          {#if current === "accounts"}
+            <AccountsSettings />
+          {:else if current === "general"}
+            <GeneralSettings />
+          {:else if current === "appearance"}
+            <AppearanceSettings />
+          {:else if current === "reading"}
+            <ReadingSettings />
+          {:else if current === "notifications"}
+            <NotificationSettings />
+          {:else if current === "composing"}
+            <div class="stack">
+              <AttachmentCheckSettings />
+              <SignaturesSettings />
+              <IdentitiesSettings />
+              <PhoneCountrySettings />
+              <AddOnReplySettings />
+            </div>
+          {:else if current === "rules"}
+            <RulesSettings />
+          {:else if current === "privacy"}
+            <PrivacySettings />
+          {:else if current === "updates"}
+            <UpdateSettings />
+          {:else}
+            <AboutSettings />
+          {/if}
+        </main>
+      </div>
     </div>
   </div>
 </Modal>
@@ -120,82 +128,131 @@
   .dialog {
     display: flex;
     flex-direction: column;
-    height: min(620px, calc(100vh - var(--window-clip-bottom, 0px) - 48px));
-  }
-  header {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  h2 {
-    margin: 0;
-    font-size: var(--text-lg);
-    font-weight: 600;
+    height: min(560px, calc(100vh - var(--window-clip-bottom, 0px) - 48px));
   }
   .layout {
     flex: 1;
     min-height: 0;
     display: grid;
     /* Wide enough for the longest label ("Privacidad y seguridad" in Spanish, bold when active) so nav items never wrap. */
-    grid-template-columns: 248px 1fr;
+    grid-template-columns: 244px 1fr;
+  }
+  .sidebar-col {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--border-subtle);
+    background: var(--surface-subtle);
+  }
+  .sidebar-head {
+    flex: none;
+    padding: 20px 18px 12px;
+  }
+  .sidebar-head h2 {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
   }
   .layout :global(.compact-nav) {
     display: none;
   }
   .nav {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: var(--space-3);
-    margin-bottom: var(--radius-lg);
+    padding: 2px 10px 14px;
     overflow-y: auto;
-    border-right: 1px solid var(--border-subtle);
-    background: var(--surface-sunken, var(--surface-base));
-    --scroll-fade-bg: var(--surface-sunken, var(--surface-base));
-    --scroll-fade-inset-x: var(--space-3);
+    --scroll-fade-bg: var(--surface-subtle);
+    --scroll-fade-inset-x: 10px;
   }
   .item {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
-    padding: 8px var(--space-3);
+    gap: 10px;
+    padding: 8px 10px;
     border: 0;
     border-radius: var(--radius-md);
     background: transparent;
-    color: var(--text-primary);
+    color: var(--text-secondary);
+    font-weight: 500;
     text-align: left;
     cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .item-ico {
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--text-secondary);
+    transition: color var(--dur-fast) var(--ease);
   }
   .item:hover {
-    background: var(--selection-rest);
+    background: var(--action-quiet-hover);
+    color: var(--text-primary);
+  }
+  .item:hover .item-ico {
+    color: var(--text-primary);
   }
   .item.active {
     background: var(--selection-rest);
+    color: var(--text-primary);
     font-weight: 600;
-    box-shadow: inset 3px 0 0 var(--selection-edge);
+  }
+  .item.active .item-ico {
+    color: var(--action-primary);
   }
   .item:focus-visible {
     outline: 2px solid var(--border-focus);
     outline-offset: -2px;
   }
-  .pane {
-    overflow-y: auto;
-    margin-bottom: var(--radius-lg);
-    padding: var(--space-4) var(--space-5) 0;
-    --scroll-fade-bg: var(--surface-overlay);
-    --scroll-fade-inset-x: var(--space-5);
+  .content-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--surface-overlay);
   }
-  .pane h3 {
+  .pane-head {
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: 20px 20px 16px 28px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .pane-titles {
+    min-width: 0;
+  }
+  .pane-head h3 {
     margin: 0;
-    font-size: var(--text-lg);
+    font-size: 16px;
     font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
   }
   .desc {
-    margin: 2px 0 var(--space-4);
+    margin: 3px 0 0;
+    font-size: var(--text-sm);
     color: var(--text-secondary);
+  }
+  .close-btn {
+    flex: none;
+    margin-top: -2px;
+  }
+  .pane {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 28px 24px;
+    --scroll-fade-bg: var(--surface-overlay);
+    --scroll-fade-inset-x: 28px;
   }
   .stack {
     display: flex;
@@ -207,15 +264,28 @@
       grid-template-columns: 1fr;
       grid-template-rows: auto 1fr;
     }
+    .sidebar-col {
+      border-right: 0;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: var(--space-3);
+    }
+    .sidebar-head {
+      padding: 16px 16px 10px;
+    }
     .nav {
       display: none;
     }
     .layout :global(.compact-nav) {
       display: flex;
-      margin: var(--space-3) var(--space-4) 0;
+      width: auto;
+      margin: 0 var(--space-4);
+    }
+    .pane-head {
+      padding: 14px 16px 12px;
     }
     .pane {
-      padding: var(--space-3) var(--space-4) var(--space-4);
+      padding: 16px;
+      --scroll-fade-inset-x: 16px;
     }
   }
 </style>

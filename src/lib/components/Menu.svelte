@@ -8,6 +8,8 @@
     heading?: boolean;
     /** Draw a divider above this item. */
     separator?: boolean;
+    /** Optional keyboard shortcut hint shown muted on the right. */
+    shortcut?: string;
     run?: () => void;
     /** Opens a submenu instead of running. */
     submenu?: MenuItem[];
@@ -164,6 +166,7 @@
         >
           {#if hasIcons}<span class="ico">{#if item.icon}<Icon name={item.icon} size={15} />{/if}</span>{/if}
           <span class="text">{item.label}</span>
+          {#if item.shortcut}<span class="shortcut" aria-hidden="true">{item.shortcut}</span>{/if}
           {#if item.submenu}<span class="chev" aria-hidden="true"><Icon name="chevronRight" size={13} /></span>{/if}
         </button>
         {#if item.submenu && openSub === index}
@@ -175,6 +178,7 @@
                 <button type="button" role="menuitem" class="item" disabled={sub.disabled} onclick={() => choose(sub, index)}>
                   {#if hasIcons}<span class="ico">{#if sub.icon}<Icon name={sub.icon} size={15} />{/if}</span>{/if}
                   <span class="text">{sub.label}</span>
+                  {#if sub.shortcut}<span class="shortcut" aria-hidden="true">{sub.shortcut}</span>{/if}
                 </button>
               {/if}
             {:else}
@@ -191,10 +195,10 @@
   .menu {
     position: fixed;
     z-index: 60;
-    min-width: 190px;
-    padding: var(--space-1);
+    min-width: 196px;
+    padding: 5px;
     border: 1px solid var(--border-default);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-popover);
     background: var(--surface-overlay);
     color: var(--text-primary);
     box-shadow: var(--overlay-shadow);
@@ -209,10 +213,10 @@
     position: absolute;
     z-index: auto;
     inset-inline-start: calc(100% - 2px);
-    top: -5px;
+    top: -6px;
     max-height: min(60vh, 360px);
     overflow-y: auto;
-    min-width: 200px;
+    min-width: 204px;
     max-width: 280px;
   }
   .menu.sub.flip {
@@ -222,36 +226,41 @@
   @keyframes menu-in {
     from {
       opacity: 0;
-      transform: translateY(-2px);
+      transform: translateY(-2px) scale(0.985);
     }
   }
   .wrap {
     position: relative;
   }
   .heading {
-    padding: 6px 10px 2px;
+    padding: 6px 10px 4px;
     color: var(--text-secondary);
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
     font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
     white-space: nowrap;
   }
   .sep {
     height: 1px;
-    margin: var(--space-1) var(--space-2);
+    margin: 5px 6px;
     background: var(--border-subtle);
   }
   .item {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 9px;
     width: 100%;
-    padding: 6px 10px 6px 8px;
+    padding: 7px 10px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: calc(var(--radius-popover) - 4px);
     background: transparent;
     color: inherit;
     text-align: start;
     white-space: nowrap;
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
   }
   .ico {
     display: grid;
@@ -266,6 +275,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .shortcut {
+    margin-inline-start: auto;
+    padding-inline-start: var(--space-3);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
   .chev {
     display: grid;
     color: var(--text-secondary);
@@ -279,15 +295,20 @@
   .item:disabled {
     color: var(--text-disabled);
   }
-  .item:disabled .ico {
+  .item:disabled .ico,
+  .item:disabled .shortcut {
     color: var(--text-disabled);
   }
   .item.danger,
   .item.danger .ico {
     color: var(--status-danger);
   }
+  .item.danger:hover:not(:disabled),
+  .item.danger:focus-visible {
+    background: var(--status-danger-bg);
+  }
   .empty {
-    padding: 6px 10px;
+    padding: 7px 10px;
     color: var(--text-secondary);
     font-size: var(--text-sm);
   }
