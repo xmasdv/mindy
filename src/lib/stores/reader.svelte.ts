@@ -20,8 +20,24 @@ export class ReaderStore {
    * and finds its token no longer current has been superseded or closed, so it must not write the reader.
    */
   detailToken = 0;
+  /** What to do once the body being loaded is on screen (a reply asked for too early); dropped with its load. */
+  private afterLoad: { token: number; run: () => void } | null = null;
   /** The pending "mark as read" timer of the open message ("after N seconds" mode). */
   readTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Runs `run` when the load in flight shows its message; a superseded or failed load never runs it. */
+  whenLoaded(run: () => void) {
+    this.afterLoad = { token: this.detailToken, run };
+  }
+
+  /** Shows the body that was being loaded. */
+  showDetail(detail: MessageDetail) {
+    this.detail = detail;
+    this.detailLoading = false;
+    const after = this.afterLoad;
+    this.afterLoad = null;
+    if (after?.token === this.detailToken) after.run();
+  }
 
   /** Closes the reader: cancels a pending read, supersedes any load in flight and clears what is shown. */
   close() {

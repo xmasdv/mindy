@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Right-click menu on inline images in the message reader:** right-clicking any loaded inline image (including in conversations, standalone message windows, and images wrapped in links) now opens Mindy's menu with **Copy image** (in-memory PNG copy with zero extra network fetches) and **Save image as…** (native save dialog with filename sanitization and Windows Attachment Manager / Mark-of-the-Web safety checks).
+- **Message size while composing (#221):** with files attached, the composer shows how much of the 25 MB limit is used and about how large the message will be once sent, and warns from 20 MB on, before sending is refused.
+
+### Changed
+
+- **One Undo toast for several actions in a row:** archiving, moving or deleting messages one after another no longer piles up toasts. **Undo** reverses the latest action and then offers the one before.
+
+### Fixed
+
+- **Reply, reply all and forward shortcuts right after opening a message** no longer get lost while the message loads: the reply opens as soon as it is on screen.
 
 ## [1.9.0] - 2026-12-29
 

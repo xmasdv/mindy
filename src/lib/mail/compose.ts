@@ -52,7 +52,11 @@ export function startCompose(s: ComposeContext, mode: "new" | "reply" | "replyAl
   if (s.composer.draft) return;
   // Replies and forwards answer the message in the reader (its detail carries its ref).
   const detail = s.reader.detail;
-  if (!detail) return;
+  if (!detail) {
+    // Asked for while the message is still loading: reply as soon as it is on screen.
+    if (s.reader.openKey !== null && s.reader.detailLoading) s.reader.whenLoaded(() => startCompose(s, mode));
+    return;
+  }
   s.composer.openInline(mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll"));
 }
 
