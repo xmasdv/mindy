@@ -1,12 +1,16 @@
 <script lang="ts">
   import { t } from "#lib/i18n";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, type Snippet } from "svelte";
   import { consumeUpdateFocus } from "#lib/settings-nav";
   import { userMessage } from "#lib/errors";
   import { formatSize } from "#lib/format";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { updates, subscribeUpdates } from "#lib/update-client";
   import type { UpdateProgress, UpdateState } from "#lib/update";
+  import Card from "./settings/Card.svelte";
+
+  // The first card of About: the app and its version (`header`), then the state of updates.
+  let { header }: { header?: Snippet } = $props();
   let updateState: UpdateState = $state({ status: "unconfigured" });
   let installBtn: HTMLButtonElement | undefined = $state();
   let checkBtn: HTMLButtonElement | undefined = $state();
@@ -40,40 +44,51 @@
   }
 </script>
 
-<section class="updates" aria-label={t("settings.cat.updates")}>
-  {#if updateState.status === "unconfigured"}
-    <p>{t("updates.unconfigured")}</p>
-  {:else if updateState.status === "checking"}
-    <p>{t("updates.checking")}</p>
-  {:else if updateState.status === "available"}
-    <p>{t("updates.available", { version: updateState.version })}</p>
-    <button bind:this={installBtn} class="btn primary" type="button" onclick={() => (confirming = true)}>{t("updates.installEllipsis")}</button>
-  {:else if updateState.status === "current"}
-    <p>{t("updates.current")}</p>
-  {:else if updateState.status === "installing"}
-    {@const percent = progressPercent(updateState.progress)}
-    <p>{progressLabel(updateState.progress)}</p>
-    <div
-      class="progress-track"
-      role="progressbar"
-      aria-label={progressLabel(updateState.progress)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={percent ?? undefined}
-    >
-      <div
-        class="progress-fill"
-        class:indeterminate={percent === null}
-        style:width={percent !== null ? `${percent}%` : undefined}
-      ></div>
+<Card>
+  {@render header?.()}
+  <section class="updates" aria-label={t("updates.title")}>
+    <div class="line">
+      <div class="status">
+        {#if updateState.status === "unconfigured"}
+          <p>{t("updates.unconfigured")}</p>
+        {:else if updateState.status === "checking"}
+          <p>{t("updates.checking")}</p>
+        {:else if updateState.status === "available"}
+          <p>{t("updates.available", { version: updateState.version })}</p>
+        {:else if updateState.status === "current"}
+          <p>{t("updates.current")}</p>
+        {:else if updateState.status === "installing"}
+          <p>{progressLabel(updateState.progress)}</p>
+        {:else if updateState.status === "installed"}
+          <p>{t("updates.installed")}</p>
+        {:else if updateState.status === "error"}
+          <p role="alert">{userMessage(updateState.error)}</p>
+        {/if}
+      </div>
+      {#if updateState.status === "available"}
+        <button bind:this={installBtn} class="btn primary" type="button" onclick={() => (confirming = true)}>{t("updates.installEllipsis")}</button>
+      {/if}
+      <button bind:this={checkBtn} class="btn" type="button" onclick={() => void updates.check()} disabled={updateState.status === "unconfigured" || updateState.status === "checking" || updateState.status === "installing"}>{t("updates.check")}</button>
     </div>
-  {:else if updateState.status === "installed"}
-    <p>{t("updates.installed")}</p>
-  {:else if updateState.status === "error"}
-    <p role="alert">{userMessage(updateState.error)}</p>
-  {/if}
-  <button bind:this={checkBtn} class="btn" type="button" onclick={() => void updates.check()} disabled={updateState.status === "unconfigured" || updateState.status === "checking" || updateState.status === "installing"}>{t("updates.check")}</button>
-</section>
+    {#if updateState.status === "installing"}
+      {@const percent = progressPercent(updateState.progress)}
+      <div
+        class="progress-track"
+        role="progressbar"
+        aria-label={progressLabel(updateState.progress)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent ?? undefined}
+      >
+        <div
+          class="progress-fill"
+          class:indeterminate={percent === null}
+          style:width={percent !== null ? `${percent}%` : undefined}
+        ></div>
+      </div>
+    {/if}
+  </section>
+</Card>
 {#if confirming && updateState.status === "available"}
   <ConfirmDialog
     title={t("updates.confirmTitle")}
@@ -86,19 +101,28 @@
 
 <style>
   .updates {
-    padding: var(--space-4);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-base);
+    padding: 12px 16px;
   }
-  .updates p {
-    margin: 0 0 var(--space-3);
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .status {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .status p {
+    margin: 0;
   }
   .progress-track {
     position: relative;
     overflow: hidden;
     height: 6px;
-    margin: 0 0 var(--space-3);
+    margin: var(--space-3) 0 0;
     border-radius: var(--radius-sm);
     background: var(--border-subtle);
   }

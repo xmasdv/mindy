@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t, type MessageKey } from "#lib/i18n";
   import { scrollEdge } from "#lib/actions/scroll-edge";
-  import { SETTINGS_CATEGORIES, getLastCategory, moveCategory, setLastCategory, subscribeCategory, type SettingsCategory } from "#lib/settings-nav";
+  import { SETTINGS_CATEGORIES, SETTINGS_GROUPS, getLastCategory, moveCategory, setLastCategory, subscribeCategory, type SettingsCategory, type SettingsGroup } from "#lib/settings-nav";
   import { onMount, tick } from "svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
   import Icon from "./Icon.svelte";
@@ -11,7 +11,6 @@
   import PhoneCountrySettings from "./PhoneCountrySettings.svelte";
   import SignaturesSettings from "./SignaturesSettings.svelte";
   import IdentitiesSettings from "./IdentitiesSettings.svelte";
-  import UpdateSettings from "./UpdateSettings.svelte";
   import GeneralSettings from "./GeneralSettings.svelte";
   import ReadingSettings from "./ReadingSettings.svelte";
   import AppearanceSettings from "./AppearanceSettings.svelte";
@@ -20,6 +19,7 @@
   import PrivacySettings from "./PrivacySettings.svelte";
   import RulesSettings from "./RulesSettings.svelte";
   import AccountsSettings from "./AccountsSettings.svelte";
+  import Card from "./settings/Card.svelte";
 
   /** Optional category to open; otherwise the last one used this session. */
   const uid = $props.id();
@@ -34,11 +34,17 @@
     appearance: { icon: "palette", titleKey: "settings.cat.appearance", descKey: "settings.cat.appearanceDesc" },
     reading: { icon: "mail", titleKey: "settings.cat.reading", descKey: "settings.cat.readingDesc" },
     notifications: { icon: "bell", titleKey: "settings.cat.notifications", descKey: "settings.cat.notificationsDesc" },
+    signatures: { icon: "card", titleKey: "settings.cat.signatures", descKey: "settings.cat.signaturesDesc" },
     composing: { icon: "compose", titleKey: "settings.cat.composing", descKey: "settings.cat.composingDesc" },
     rules: { icon: "move", titleKey: "settings.cat.rules", descKey: "settings.cat.rulesDesc" },
     privacy: { icon: "lock", titleKey: "settings.cat.privacy", descKey: "settings.cat.privacyDesc" },
-    updates: { icon: "download", titleKey: "settings.cat.updates", descKey: "settings.cat.updatesDesc" },
     about: { icon: "info", titleKey: "settings.cat.about", descKey: "settings.cat.aboutDesc" },
+  };
+
+  const GROUP_KEYS: Record<SettingsGroup, MessageKey> = {
+    mail: "settings.group.mail",
+    app: "settings.group.app",
+    system: "settings.group.system",
   };
 
   function select(next: SettingsCategory) {
@@ -67,18 +73,23 @@
         <ThemedSelect class="compact-nav" variant="field" label={t("settings.category")} value={current} options={SETTINGS_CATEGORIES.map((c) => ({ value: c, label: t(META[c].titleKey) }))} onchange={(v) => select(v as SettingsCategory)} />
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the nav only adds arrow-key movement between its real buttons -->
         <nav class="nav" aria-label={t("settings.categories")} onkeydown={onnavkeydown} use:scrollEdge>
-          {#each SETTINGS_CATEGORIES as c (c)}
-            <button
-              type="button"
-              id={`settings-tab-${c}`}
-              class={["item", current === c && "active"]}
-              aria-current={current === c ? "page" : undefined}
-              tabindex={current === c ? 0 : -1}
-              onclick={() => select(c)}
-            >
-              <span class="item-ico" aria-hidden="true"><Icon name={META[c].icon} size={16} /></span>
-              <span>{t(META[c].titleKey)}</span>
-            </button>
+          {#each SETTINGS_GROUPS as group (group.id)}
+            <div class="group" role="group" aria-labelledby={`settings-group-${group.id}`}>
+              <span class="group-title" id={`settings-group-${group.id}`}>{t(GROUP_KEYS[group.id])}</span>
+              {#each group.categories as c (c)}
+                <button
+                  type="button"
+                  id={`settings-tab-${c}`}
+                  class={["item", current === c && "active"]}
+                  aria-current={current === c ? "page" : undefined}
+                  tabindex={current === c ? 0 : -1}
+                  onclick={() => select(c)}
+                >
+                  <span class="item-ico" aria-hidden="true"><Icon name={META[c].icon} size={16} /></span>
+                  <span>{t(META[c].titleKey)}</span>
+                </button>
+              {/each}
+            </div>
           {/each}
         </nav>
       </aside>
@@ -102,19 +113,18 @@
           {:else if current === "notifications"}
             <NotificationSettings />
           {:else if current === "composing"}
-            <div class="stack">
+            <Card>
               <AttachmentCheckSettings />
-              <SignaturesSettings />
-              <IdentitiesSettings />
-              <PhoneCountrySettings />
               <AddOnReplySettings />
-            </div>
+              <PhoneCountrySettings />
+            </Card>
+          {:else if current === "signatures"}
+            <SignaturesSettings />
+            <IdentitiesSettings />
           {:else if current === "rules"}
             <RulesSettings />
           {:else if current === "privacy"}
             <PrivacySettings />
-          {:else if current === "updates"}
-            <UpdateSettings />
           {:else}
             <AboutSettings />
           {/if}
@@ -128,7 +138,7 @@
   .dialog {
     display: flex;
     flex-direction: column;
-    height: min(560px, calc(100vh - var(--window-clip-bottom, 0px) - 48px));
+    height: min(720px, calc(100vh - var(--window-clip-bottom, 0px) - 48px));
   }
   .layout {
     flex: 1;
@@ -163,11 +173,21 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-4);
     padding: 2px 10px 14px;
     overflow-y: auto;
     --scroll-fade-bg: var(--surface-subtle);
     --scroll-fade-inset-x: 10px;
+  }
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .group-title {
+    padding: 0 10px 4px;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
   }
   .item {
     display: flex;
@@ -232,7 +252,7 @@
   }
   .pane-head h3 {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--text-lg);
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--text-primary);
@@ -254,10 +274,13 @@
     --scroll-fade-bg: var(--surface-overlay);
     --scroll-fade-inset-x: 28px;
   }
-  .stack {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
+  /* One height for every control of a section. */
+  .pane :global(.themed-select.field),
+  .pane :global(.input) {
+    min-height: 32px;
+  }
+  .pane :global(.themed-select.field) {
+    padding-block: 5px;
   }
   @media (max-width: 640px) {
     .layout {

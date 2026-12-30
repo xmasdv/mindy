@@ -4,7 +4,6 @@
   import { t } from "#lib/i18n";
   import { contacts } from "#lib/stores/contacts.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
   import Switch from "./settings/Switch.svelte";
 
@@ -27,8 +26,6 @@
   }
 </script>
 
-<Card title={t("contacts.addOnReply.section")}>
-  <Row label={t("contacts.addOnReply.settingLabel")} hint={t("contacts.addOnReply.settingHint")}>
-    <Switch checked={contacts.settings.addOnReply} disabled={busy} label={t("contacts.addOnReply.settingLabel")} onchange={(on) => void setOn(on)} />
-  </Row>
-</Card>
+<Row label={t("contacts.addOnReply.settingLabel")} hint={t("contacts.addOnReply.settingHint")}>
+  <Switch checked={contacts.settings.addOnReply} disabled={busy} label={t("contacts.addOnReply.settingLabel")} onchange={(on) => void setOn(on)} />
+</Row>

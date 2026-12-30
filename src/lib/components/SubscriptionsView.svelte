@@ -30,7 +30,7 @@
 </script>
 
 <section class="subscriptions-view" aria-label={t("subscriptions.title")}>
-  <header class="header">
+  <header class="header" data-tauri-drag-region>
     <div class="title-group">
       <h1>{t("subscriptions.title")}</h1>
     </div>
@@ -38,6 +38,7 @@
       {#if accounts.length > 1}
         <ThemedSelect
           variant="field"
+          class="account-filter"
           label={t("subscriptions.accountFilter")}
           value={subscriptionsUi.accountFilter ?? ""}
           options={accountOptions}
@@ -153,6 +154,17 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+  }
+  .controls {
+    min-width: 0;
+  }
+  .controls .btn {
+    flex: none;
+  }
+  .controls :global(.account-filter) {
+    width: auto;
+    min-width: 0;
+    max-width: 240px;
   }
   .content {
     flex: 1;

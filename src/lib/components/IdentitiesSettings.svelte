@@ -138,11 +138,12 @@
 {/if}
 
 <style>
-  .account, .item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-4); }
+  .identities { margin-top: var(--space-6); }
+  .account, .item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 10px 16px; }
   .account :global(.themed-select) { width: 260px; max-width: 60%; }
   .note { margin: 0; padding: var(--space-3) var(--space-4); color: var(--text-secondary); }
   .text { display: flex; flex-direction: column; min-width: 0; }
-  .title { font-weight: 600; overflow-wrap: anywhere; }
+  .title { font-weight: 500; overflow-wrap: anywhere; }
   .sub { font-size: var(--text-sm); color: var(--text-secondary); overflow-wrap: anywhere; }
   .sheet { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--space-3); padding: var(--space-4); }
   .sheet h3 { flex: none; margin: 0; font-size: var(--text-lg); }

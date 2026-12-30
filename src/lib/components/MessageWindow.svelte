@@ -51,7 +51,7 @@
   let loadingImages = $state(false);
   let actionBusy = $state(false);
   let saving = $state<number | null>(null);
-  let menu = $state<{ x: number; y: number; label: string; items: MenuItem[]; live?: boolean } | null>(null);
+  let menu = $state<{ x: number; y: number; label: string; items: MenuItem[]; live?: "move" | "more" } | null>(null);
   let chipMenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   let confirmPermanent = $state(false);
   let specialRetry = $state<"archive" | "trash" | null>(null);
@@ -367,7 +367,14 @@
   function openMoveMenu(event: MouseEvent) {
     mail.loadMissingFolders();
     const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    menu = { x: r.left, y: r.bottom + 4, label: t("reader.moveToFolder"), items: [], live: true };
+    menu = { x: r.left, y: r.bottom + 4, label: t("reader.moveToFolder"), items: [], live: "move" };
+  }
+
+  /** "···" stays live: its Move submenu fills in as the other accounts' folders load. */
+  function openMoreMenu(event: MouseEvent) {
+    mail.loadMissingFolders();
+    const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { x: r.left, y: r.bottom + 4, label: t("common.moreActions"), items: [], live: "more" };
   }
 
   const markItems = $derived.by((): MenuItem[] => [
@@ -378,7 +385,8 @@
   ]);
 
   /**
-   * Every toolbar action, in priority order: the first stays longest and the bar folds from the end into "···".
+   * Every message action, in priority order. The bar holds the everyday ones; `menuOnly` ones always live in "···",
+   * grouped and spelled out, so two actions never share an unlabelled icon. When narrow, the bar folds from the end too.
    * Fit uses the measured bar width (see the effect below), not a breakpoint.
    */
   const actions = $derived.by((): ToolbarAction[] => {
@@ -389,18 +397,17 @@
         : [];
     return [
       { id: "reply", label: t("compose.title.reply"), title: t("reader.replyTitle"), labelled: true, icon: "reply", disabled: !detail, run: () => startComposeWindow("reply") },
-      { id: "replyAll", label: t("compose.title.replyAll"), title: t("reader.replyAllTitle"), labelled: true, icon: "replyAll", disabled: !detail, run: () => startComposeWindow("replyAll") },
-      { id: "forward", label: t("compose.title.forward"), title: t("reader.forwardTitle"), labelled: true, icon: "forward", disabled: !detail, run: () => startComposeWindow("forward") },
-      { id: "divider-1", label: "", icon: "", separator: true },
-      { id: "mark", label: t("reader.mark"), labelled: true, icon: "star", filled: flagged, active: flagged, disabled: !detail || actionBusy, open: (e) => openMenu(e, t("reader.mark"), markItems), submenu: markItems },
       { id: "archive", label: t("common.archive"), labelled: true, icon: "archive", disabled: !detail || actionBusy, run: () => void archiveMessage() },
-      { id: "move", label: t("common.move"), menuLabel: t("reader.moveToFolder"), title: t("reader.moveToFolder"), labelled: true, icon: "move", disabled: !detail || actionBusy || !moveTargets.length, open: openMoveMenu, submenu: moveTargets },
       { id: "delete", label: t("common.delete"), title: t("common.deleteShortcut"), labelled: true, icon: "trash", danger: true, disabled: !detail || actionBusy, run: () => void deleteMessage(false) },
-      { id: "divider-2", label: "", icon: "", separator: true },
-      ...spamAction,
-      { id: "print", label: t("reader.printPdf"), icon: "printer", disabled: !detail || actionBusy, run: () => void messageAction("print") },
-      { id: "export", label: t("reader.exportEml"), icon: "exportFile", disabled: !detail || actionBusy, run: () => void messageAction("export") },
-      { id: "showOriginal", label: t("reader.showOriginal"), menuLabel: showOriginal ? t("reader.showFormatted") : t("reader.showOriginal"), icon: "code", disabled: !detail, pressed: showOriginal, run: () => (showOriginal = !showOriginal) },
+      // The star stays on the bar only while the message is flagged: there it is a status, not one more button.
+      { id: "mark", menuOnly: !flagged, label: t("reader.mark"), icon: "star", filled: flagged, active: flagged, disabled: !detail || actionBusy, open: (e) => openMenu(e, t("reader.mark"), markItems), submenu: markItems },
+      { id: "replyAll", menuOnly: true, label: t("compose.title.replyAll"), title: t("reader.replyAllTitle"), icon: "replyAll", disabled: !detail, run: () => startComposeWindow("replyAll") },
+      { id: "forward", menuOnly: true, label: t("compose.title.forward"), title: t("reader.forwardTitle"), icon: "forward", disabled: !detail, run: () => startComposeWindow("forward") },
+      { id: "move", menuOnly: true, startsGroup: true, label: t("common.move"), menuLabel: t("reader.moveToFolder"), title: t("reader.moveToFolder"), icon: "move", disabled: !detail || actionBusy || !moveTargets.length, open: openMoveMenu, submenu: moveTargets },
+      ...spamAction.map((a) => ({ ...a, menuOnly: true })),
+      { id: "print", menuOnly: true, startsGroup: true, label: t("reader.printPdf"), icon: "printer", disabled: !detail || actionBusy, run: () => void messageAction("print") },
+      { id: "export", menuOnly: true, label: t("reader.exportEml"), icon: "exportFile", disabled: !detail || actionBusy, run: () => void messageAction("export") },
+      { id: "showOriginal", menuOnly: true, label: t("reader.showOriginal"), menuLabel: showOriginal ? t("reader.showFormatted") : t("reader.showOriginal"), icon: "code", disabled: !detail, pressed: showOriginal, run: () => (showOriginal = !showOriginal) },
     ];
   });
 
@@ -516,7 +523,7 @@
         <button class={["tb", showOriginalColours && "active"]} type="button" title={t("reader.originalColours")} aria-label={t("reader.originalColours")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
       {/if}
       {#if fit.folded.length}
-        <button class="tb" type="button" data-more title={t("common.moreActions")} aria-label={t("common.moreActions")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems)}><Icon name="more" size={17} /></button>
+        <button class="tb" type="button" data-more title={t("common.moreActions")} aria-label={t("common.moreActions")} aria-haspopup="menu" disabled={!detail} onclick={openMoreMenu}><Icon name="more" size={17} /><span class="lbl">{t("common.more")}</span></button>
       {/if}
     {/if}
     <span class="grow" data-grow data-tauri-drag-region></span>
@@ -648,7 +655,7 @@
 </section>
 
 {#if menu}
-  <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.live ? moveTargets : menu.items} onclose={() => (menu = null)} />
+  <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.live === "more" ? moreItems : menu.live === "move" ? moveTargets : menu.items} onclose={() => (menu = null)} />
 {/if}
 
 {#if mail.ui.specialDialog}
@@ -735,7 +742,7 @@
   .tb[data-more] {
     color: var(--text-primary);
   }
-  @container (max-width: 760px) {
+  @container (max-width: 400px) {
     .lbl {
       display: none;
     }

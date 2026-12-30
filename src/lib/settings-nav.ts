@@ -1,7 +1,14 @@
 // Navigation state for the settings window: categories, last opened one (kept for the session)
 // and keyboard movement through the list. Pure UI, never stored.
-export const SETTINGS_CATEGORIES = ["accounts", "general", "appearance", "reading", "notifications", "composing", "rules", "privacy", "updates", "about"] as const;
-export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
+export const SETTINGS_GROUPS = [
+  { id: "mail", categories: ["accounts", "signatures", "composing", "rules", "notifications"] },
+  { id: "app", categories: ["general", "appearance", "reading"] },
+  { id: "system", categories: ["privacy", "about"] },
+] as const;
+export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]["id"];
+export type SettingsCategory = (typeof SETTINGS_GROUPS)[number]["categories"][number];
+/** Every category in the order the list shows them. */
+export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = SETTINGS_GROUPS.flatMap((group) => [...group.categories]);
 
 export const DEFAULT_CATEGORY: SettingsCategory = "general";
 

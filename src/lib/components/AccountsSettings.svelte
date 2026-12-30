@@ -220,15 +220,12 @@
     </form>
   {:else}
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
-    <SectionHeader title={t("accounts.yourAccounts")}>
+    <SectionHeader hint={mail.accounts.items.length > 1 ? t("accounts.reorderHint") : undefined}>
       {#snippet actions()}
         <button class="btn" type="button" onclick={() => { ui.settingsOpen = false; mail.ui.openAddAccount({ returnToSettings: true }); }}><Icon name="plus" size={14} /> {t("common.addAccount")}</button>
       {/snippet}
     </SectionHeader>
     {#if mail.accounts.items.length}
-      {#if mail.accounts.items.length > 1}
-        <p class="hint">{t("accounts.reorderHint")}</p>
-      {/if}
       <Card>
        <ReorderList items={mail.accounts.items} key={(a) => a.id} enabled={!busy} onmove={(from, to) => void reorder(dropIds(mail.accounts.items, from, to))}>
         {#snippet row(account, index)}
@@ -247,7 +244,7 @@
                 <button class="btn" type="button" disabled={!!signingIn || busy} onclick={() => void signInAgain(account)}>{t("accounts.signInAgain")}</button>
               {/if}
             {/if}
-            <button class="btn quiet icon" type="button" aria-label={t("common.optionsFor", { name: account.email })} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, account, index)}><Icon name="more" size={16} /></button>
+            <button class="icon-btn" type="button" aria-label={t("common.optionsFor", { name: account.email })} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, account, index)}><Icon name="more" size={16} /></button>
           </div>
         {/snippet}
        </ReorderList>
@@ -280,6 +277,9 @@
     flex-direction: column;
     gap: var(--space-3);
   }
+  .accounts :global(.section-head) {
+    margin: 0;
+  }
   .hint {
     margin: 0;
   }
@@ -293,7 +293,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: 14px 18px;
+    padding: 12px 16px;
   }
   .swatch {
     flex: none;
@@ -309,7 +309,7 @@
     min-width: 0;
   }
   .name {
-    font-size: 13.5px;
+    font-size: var(--text-md);
     font-weight: 600;
     line-height: 1.35;
   }
@@ -323,17 +323,11 @@
     font-size: var(--text-sm);
     color: var(--text-secondary);
   }
-  .icon {
-    flex: none;
-    min-height: 30px;
-    width: 30px;
-    padding: 0;
-  }
   .editor {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    padding: 18px;
+    padding: 16px;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-card);
     background: var(--surface-raised);

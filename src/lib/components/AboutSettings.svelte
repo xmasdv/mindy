@@ -1,12 +1,14 @@
 <script lang="ts">
   import { t } from "#lib/i18n";
   import { onMount } from "svelte";
-  import { isTauri, openExternal } from "#lib/api";
+  import { isTauri } from "#lib/api";
   import { GUIDE_URL, ISSUES_URL, LICENSE_URL, REPO_URL, releaseNotesUrl, resolveVersion, supportInfo } from "#lib/about";
   import { toasts } from "#lib/toast.svelte";
   import Logo from "./Logo.svelte";
   import Card from "./settings/Card.svelte";
+  import LinkRow from "./settings/LinkRow.svelte";
   import Row from "./settings/Row.svelte";
+  import UpdateSettings from "./UpdateSettings.svelte";
 
   let version = $state("…");
 
@@ -24,39 +26,48 @@
   }
 </script>
 
-<div class="stack">
-  <Card>
-    <div class="brand"><Logo size={40} variant="icon" /><strong>Mindy</strong></div>
-    <Row label={t("about.version")}><span>{version}</span></Row>
-    <Row label={t("about.license")}>
-      <span>MIT</span>
-      <button class="btn" type="button" onclick={() => void openExternal(LICENSE_URL)}>{t("about.viewLicense")}</button>
-    </Row>
-  </Card>
-  <Card>
-    <Row label={t("about.repository")}><button class="btn" type="button" onclick={() => void openExternal(REPO_URL)}>{t("common.open")}</button></Row>
-    <Row label={t("about.releaseNotes")}><button class="btn" type="button" disabled={version === "…" || version === "preview"} onclick={() => void openExternal(releaseNotesUrl(version))}>{t("common.open")}</button></Row>
-    <Row label={t("about.reportProblem")}><button class="btn" type="button" onclick={() => void openExternal(ISSUES_URL)}>{t("common.open")}</button></Row>
-    <Row label={t("about.userGuide")}><button class="btn" type="button" onclick={() => void openExternal(GUIDE_URL)}>{t("common.open")}</button></Row>
-  </Card>
-  <Card>
-    <Row label={t("about.supportInfo")} hint={t("about.supportInfoHint")}>
-      <button class="btn" type="button" onclick={() => void copy()}>{t("about.copySupportInfo")}</button>
-    </Row>
-  </Card>
-</div>
+<UpdateSettings>
+  {#snippet header()}
+    <div class="brand">
+      <Logo size={40} variant="icon" />
+      <div class="brand-text">
+        <strong>Mindy</strong>
+        <span class="version">{t("about.version")} {version}</span>
+      </div>
+    </div>
+  {/snippet}
+</UpdateSettings>
+<Card>
+  <LinkRow label={t("about.userGuide")} url={GUIDE_URL} />
+  <LinkRow label={t("about.releaseNotes")} url={releaseNotesUrl(version)} disabled={version === "…" || version === "preview"} />
+  <LinkRow label={t("about.reportProblem")} url={ISSUES_URL} />
+  <LinkRow label={t("about.repository")} url={REPO_URL} />
+  <LinkRow label={t("about.license")} value="MIT" url={LICENSE_URL} />
+</Card>
+<Card>
+  <Row label={t("about.supportInfo")} hint={t("about.supportInfoHint")}>
+    <button class="btn" type="button" aria-label={t("about.copySupportInfo")} onclick={() => void copy()}>{t("about.copyAction")}</button>
+  </Row>
+</Card>
 
 <style>
-  .stack {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-  }
   .brand {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
+    padding: 14px 16px;
+  }
+  .brand-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .brand strong {
     font-size: var(--text-lg);
+    font-weight: 600;
+  }
+  .version {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
   }
 </style>

@@ -26,19 +26,29 @@ const section = (name: string) => {
 };
 
 describe("Settings sections share one heading", () => {
-  it("in Accounts, with its action beside it", () => {
+  it("except Accounts, whose only section would repeat the page name; its action stays", () => {
     render(AccountsSettings);
-    const heading = section("Your accounts");
-    expect(heading.parentElement?.querySelector("button")?.textContent).toContain("Add account");
+    expect(screen.queryByRole("heading", { level: 4 })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add account" })).toBeTruthy();
   });
 
-  it("in Composing and in Privacy (card titles)", () => {
+  it("in Signatures and in Privacy (card titles)", () => {
     render(SignaturesSettings);
     section("Signatures");
     section("Default signature");
     cleanup();
     render(PrivacySettings);
-    section("Trusted senders");
+    section("Senders");
+    section("Local data");
+    section("Contacts");
+  });
+});
+
+describe("Privacy and security", () => {
+  it("does not open with an empty list: without trusted senders it is one line", () => {
+    render(PrivacySettings);
+    expect(screen.getByText("No trusted senders").closest(".srow")?.textContent).toContain("Remote images");
+    expect(screen.queryByRole("searchbox")).toBeNull();
   });
 });
 
@@ -53,6 +63,6 @@ describe("row help stays in its row", () => {
 describe("Optimize signatures says what it does", () => {
   it("in visible text, not only in a tooltip", () => {
     render(SignaturesSettings);
-    expect(screen.getByText(/embeds the images signatures load from the internet/)).toBeTruthy();
+    expect(screen.getByText(/^Embeds the images signatures load from the internet/)).toBeTruthy();
   });
 });

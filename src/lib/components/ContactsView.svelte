@@ -361,7 +361,7 @@
       <button class="icon-btn" type="button" aria-label={t("contacts.action.more")} title={t("contacts.action.more")} aria-haspopup="menu" disabled={exporting} onclick={(e) => (moreMenu = { x: e.clientX, y: e.clientY })}><Icon name="more" size={18} /></button>
     </div>
 
-    <div class={["panes", contacts.loaded && contacts.book.contacts.length === 0 && "solo"]}>
+    <div class={["panes", contacts.loaded && contacts.book.contacts.length === 0 && !editing && "solo"]}>
       <div class="list-pane">
         {#if !contacts.loaded}
           <ul class="list skeleton" aria-label={t("contacts.loading")} aria-busy="true">
@@ -504,7 +504,7 @@
   .icon-btn:disabled { opacity: 0.5; cursor: default; }
   .search:focus-within, .icon-btn:focus-visible, .clear:focus-visible, .row:focus-visible, .tool:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
   .panes { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: var(--space-4); min-height: 0; flex: 1; }
-  /* With no contacts yet there is no detail to show: the empty state takes the whole window. */
+  /* With no contacts yet, and none being written, there is no detail to show: the empty state takes the whole window. */
   .panes.solo { grid-template-columns: minmax(0, 1fr); }
   .panes.solo .list-pane { align-items: center; justify-content: center; }
   .panes.solo .empty { flex: 1; justify-content: center; }

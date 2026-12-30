@@ -15,7 +15,7 @@ The Windows installer is not Authenticode-signed, so Windows SmartScreen may war
 
 ## How updates work
 
-Mindy checks `https://github.com/xmasdv/mindy/releases/latest/download/latest.json` at startup, silently every 6 hours (and on window focus if at least 6 hours have elapsed since the last check, managed by `src/lib/update-notice.ts` in the main window only), and on demand from **Settings → Updates**. When a newer version is listed, Mindy shows a discreet update notice in the main window's title bar (plus a once-per-version toast) and installs the update only after the user opens **Settings → Updates**, selects **Install**, and confirms. Before installing, the updater verifies the installer's signature against the public key embedded in the app. A network or signature error leaves the current installation unchanged.
+Mindy checks `https://github.com/xmasdv/mindy/releases/latest/download/latest.json` at startup, silently every 6 hours (and on window focus if at least 6 hours have elapsed since the last check, managed by `src/lib/update-notice.ts` in the main window only), and on demand from **Settings → About**. When a newer version is listed, Mindy shows a discreet update notice in the main window's title bar (plus a once-per-version toast) and installs the update only after the user opens **Settings → About**, selects **Install**, and confirms. Before installing, the updater verifies the installer's signature against the public key embedded in the app. A network or signature error leaves the current installation unchanged.
 
 Because the endpoint uses GitHub's `releases/latest`, which ignores prereleases, update-enabled releases are published as regular releases, not prereleases.
 

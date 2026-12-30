@@ -9,6 +9,7 @@ import type { Account } from "#lib/types";
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
 const { default: AboutSettings } = await import("./AboutSettings.svelte");
+const { default: AppearanceSettings } = await import("./AppearanceSettings.svelte");
 const { default: GeneralSettings } = await import("./GeneralSettings.svelte");
 const { default: ReadingSettings } = await import("./ReadingSettings.svelte");
 const { default: NotificationSettings } = await import("./NotificationSettings.svelte");
@@ -17,11 +18,23 @@ beforeEach(() => resetStore(mail));
 afterEach(cleanup);
 
 describe("each setting lives in one tab only", () => {
-  it("About shows the version but leaves checking for updates to the Updates tab", async () => {
+  it("About shows the version, the updates and every link", async () => {
     render(AboutSettings);
     await tick();
-    expect(screen.getByText("Version")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+    expect(screen.getByText(/^Version/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Check for updates" })).toBeTruthy();
+    for (const name of [/^User guide/, /^Release notes/, /^Report a problem/, /^Repository/, /^License/, /^Copy support information/]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
+  });
+
+  it("the reading pane lives in Reading and the list density in Appearance", () => {
+    const reading = render(ReadingSettings);
+    expect(screen.getByRole("radiogroup", { name: "Reading pane" })).toBeTruthy();
+    reading.unmount();
+    render(AppearanceSettings);
+    expect(screen.getByRole("radiogroup", { name: "Density" })).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "Reading pane" })).toBeNull();
   });
 
   it("Reading has no remote-images row: that setting lives in Privacy and security", () => {

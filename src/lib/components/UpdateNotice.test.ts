@@ -51,7 +51,7 @@ describe("UpdateNotice", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("shows the notice with accessible version label when available and opens Settings on updates when clicked", async () => {
+  it("shows the notice with accessible version label when available and opens Settings on About, where updates are, when clicked", async () => {
     const user = userEvent.setup();
     render(UpdateNotice, { props: { mainWindow: true } });
     emitUpdateState({ status: "available", version: "1.7.0" });
@@ -63,7 +63,7 @@ describe("UpdateNotice", () => {
 
     await user.click(btn);
     expect(ui.settingsOpen).toBe(true);
-    expect(getLastCategory()).toBe("updates");
+    expect(getLastCategory()).toBe("about");
   });
 
   it("shows progress wording while installing and restart wording after installed", async () => {

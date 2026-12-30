@@ -24,11 +24,11 @@
   <Row interactive label={t("notifications.desktop")} hint={t("notifications.desktopHint")}>
     <Switch checked={mail.prefs.notificationsEnabled} onchange={(v) => mail.setNotifications(v)} />
   </Row>
-  <Row interactive label={t("notifications.sound")} hint={t("notifications.soundHint")}>
+  <Row interactive label={t("notifications.sound")}>
     <Switch checked={mail.prefs.notificationSound} onchange={(v) => mail.setNotificationSound(v)} />
   </Row>
-  <Row label={t("notifications.test")} hint={t("notifications.testHint")}>
-    <button class="btn" type="button" onclick={testNotification}>{t("notifications.sendTest")}</button>
+  <Row label={t("notifications.test")}>
+    <button class="btn" type="button" aria-label={t("notifications.sendTest")} onclick={testNotification}>{t("notifications.sendAction")}</button>
   </Row>
 </Card>
 

@@ -2,6 +2,7 @@
   import { mail } from "#lib/store.svelte";
   import { t, type MessageKey } from "#lib/i18n";
   import { MAX_READ_SECONDS, MIN_READ_SECONDS, type ReadMode } from "#lib/list-actions";
+  import { view, type PanePosition } from "#lib/view.svelte";
   import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
   import Segmented from "./settings/Segmented.svelte";
@@ -13,9 +14,17 @@
     { value: "manual", labelKey: "reading.mode.manual" },
   ];
   const options = $derived(MODES.map((m) => ({ value: m.value, label: t(m.labelKey) })));
+  const panes = $derived<{ value: PanePosition; label: string }[]>([
+    { value: "right", label: t("view.pane.right") },
+    { value: "bottom", label: t("view.pane.bottom") },
+    { value: "hidden", label: t("view.pane.hidden") },
+  ]);
 </script>
 
 <Card>
+  <Row label={t("view.paneLabel")}>
+    <Segmented options={panes} name="pane" label={t("view.paneLabel")} value={view.pane} onchange={(p) => view.setPane(p)} />
+  </Row>
   <Row
     label={t("common.markAsRead")}
     hint={mail.prefs.reading.mode === "manual"

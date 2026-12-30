@@ -20,6 +20,7 @@
   import Modal from "./Modal.svelte";
   import RichTextEditor from "./RichTextEditor.svelte";
   import Card from "./settings/Card.svelte";
+  import Row from "./settings/Row.svelte";
 
   const uid = $props.id();
   // Images picked from disk are optimized by the backend; this only limits the browser fallback.
@@ -278,27 +279,9 @@
 <section class="signatures" aria-label={t("signatures.title")}>
   <SectionHeader title={t("signatures.title")}>
     {#snippet actions()}
-      <button type="button" class="btn" disabled={optimizing || !mail.prefs.visibleSignatures.length} aria-describedby="optimize-hint" onclick={optimize}>{optimizing ? t("signatures.optimizing") : t("signatures.optimize")}</button>
       <button type="button" class="btn" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {t("signatures.new")}</button>
     {/snippet}
   </SectionHeader>
-  <p id="optimize-hint" class="hint">{t("signatures.optimizeHint")}</p>
-  {#if optimizeSummary}
-    <div class="summary" role="status">
-      <span>{t("signatures.optimizeSummary", { embedded: optimizeSummary.embedded, optimized: optimizeSummary.optimized, failed: optimizeSummary.failed.length })}</span>
-      {#if optimizeSummary.failed.length}
-        <ul>
-          {#each optimizeSummary.failed as f (`${f.signature}\u0000${f.url}`)}
-            <li>{f.signature}{f.url ? ` — ${f.url}` : ""}: {imageFailureMessage(f)}</li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-  {/if}
-  {#if optimizeError}
-    <div class="alert" role="alert"><Icon name="alert" /> <span>{optimizeError}</span></div>
-  {/if}
-
   {#each mail.prefs.pendingSignatureDeletes as deletedId (deletedId)}
     {@const deletedSig = mail.prefs.signatures.find((x) => x.id === deletedId)}
     {#if deletedSig}
@@ -357,6 +340,29 @@
   </Card>
   {#if defaultError}
     <div class="alert" role="alert"><Icon name="alert" /> <span>{defaultError}</span></div>
+  {/if}
+
+  <div class="optimize">
+    <Card>
+      <Row label={t("signatures.optimize")} hint={t("signatures.optimizeHint")}>
+        <button type="button" class="btn" aria-label={optimizing ? undefined : t("signatures.optimize")} disabled={optimizing || !mail.prefs.visibleSignatures.length} onclick={optimize}>{optimizing ? t("signatures.optimizing") : t("signatures.optimizeAction")}</button>
+      </Row>
+    </Card>
+  </div>
+  {#if optimizeSummary}
+    <div class="summary" role="status">
+      <span>{t("signatures.optimizeSummary", { embedded: optimizeSummary.embedded, optimized: optimizeSummary.optimized, failed: optimizeSummary.failed.length })}</span>
+      {#if optimizeSummary.failed.length}
+        <ul>
+          {#each optimizeSummary.failed as f (`${f.signature}\u0000${f.url}`)}
+            <li>{f.signature}{f.url ? ` — ${f.url}` : ""}: {imageFailureMessage(f)}</li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
+  {#if optimizeError}
+    <div class="alert" role="alert"><Icon name="alert" /> <span>{optimizeError}</span></div>
   {/if}
 </section>
 
@@ -436,13 +442,11 @@
     display: flex;
     flex-direction: column;
   }
-  .hint {
-    margin: 0 0 var(--space-3);
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
+  .optimize {
+    margin-top: var(--space-4);
   }
   .summary {
-    margin: 0 0 var(--space-3);
+    margin: var(--space-3) 0;
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
@@ -555,7 +559,7 @@
     grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
     align-items: center;
     gap: var(--space-3);
-    padding: 12px 18px;
+    padding: 10px 16px;
   }
   .tr + .tr {
     border-top: 1px solid var(--border-subtle);

@@ -3,9 +3,8 @@
   import { api } from "#lib/api";
   import { problemMessage, userMessage } from "#lib/errors";
   import { t } from "#lib/i18n";
-    import { appliedPartially, appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
+  import { appliedPartially, appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
   import ReorderList from "./ReorderList.svelte";
-  import SectionHeader from "./settings/SectionHeader.svelte";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import type { InvalidRule, Rule, RuleAction } from "#lib/types";
@@ -13,7 +12,6 @@
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Card from "./settings/Card.svelte";
-  import Row from "./settings/Row.svelte";
   import Switch from "./settings/Switch.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
   let accountId = $state("");
@@ -187,23 +185,16 @@
 
 <div class="rules">
   {#if mail.accounts.items.length}
-    {#if mail.accounts.items.length > 1}
-      <Card>
-        <Row label={t("folder.form.account")}>
-          <ThemedSelect variant="field" class="account-select" label={t("rules.accountLabel")} value={accountId} options={mail.accounts.items.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={(v) => void load(v)} />
-        </Row>
-      </Card>
-    {/if}
+    <div class="bar">
+      {#if mail.accounts.items.length > 1}
+        <ThemedSelect variant="field" class="account-select" label={t("rules.accountLabel")} value={accountId} options={mail.accounts.items.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={(v) => void load(v)} />
+      {/if}
+      {#if !editing}
+        <button class="btn new" type="button" disabled={busy || loading || !accountId} onclick={startNew}><Icon name="plus" size={14} /> {t("rules.new")}</button>
+      {/if}
+    </div>
 
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
-
-    <SectionHeader title={t("settings.cat.rules")}>
-      {#snippet actions()}
-        {#if !editing}
-          <button class="btn" type="button" disabled={busy || loading || !accountId} onclick={startNew}><Icon name="plus" size={14} /> {t("rules.new")}</button>
-        {/if}
-      {/snippet}
-    </SectionHeader>
 
     {#if loading}
       <p class="hint">{t("rules.loading")}</p>
@@ -215,7 +206,7 @@
           <div class="rrow">
             <Switch checked={rule.enabled} disabled={busy} label={t("rules.enableLabel", { name: rule.name })} onchange={(v) => setEnabled(rule, v)} />
             <span class="rtext"><span class="rname">{rule.name}</span><span class="rdesc">{describeRule(rule)}</span></span>
-            <button class="btn quiet icon" type="button" aria-label={t("common.optionsFor", { name: rule.name })} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, rule, index)}><Icon name="more" size={16} /></button>
+            <button class="icon-btn" type="button" aria-label={t("common.optionsFor", { name: rule.name })} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, rule, index)}><Icon name="more" size={16} /></button>
           </div>
         {/snippet}
        </ReorderList>
@@ -234,7 +225,7 @@
             <li>
               <span>{item.name || t("rules.unnamed")} — {problemMessage(item.reason)}</span>
               {#if item.id}
-                <button class="btn quiet small" type="button" disabled={busy} onclick={() => guarded(async () => { await api.deleteRule(accountId, item.id); invalid = invalid.filter((x) => x !== item); })}>{t("common.delete")}</button>
+                <button class="btn quiet" type="button" disabled={busy} onclick={() => guarded(async () => { await api.deleteRule(accountId, item.id); invalid = invalid.filter((x) => x !== item); })}>{t("common.delete")}</button>
               {/if}
             </li>
           {/each}
@@ -298,10 +289,10 @@
                 />
               {/if}
               <input class="input grow" aria-label={t("rules.valueAria")} bind:value={condition.value} disabled={busy} maxlength="256" />
-              <button class="btn quiet small" type="button" aria-label={t("rules.removeCondition")} disabled={busy || editing.conditions.length === 1} onclick={() => editing?.conditions.splice(i, 1)}>✕</button>
+              <button class="btn quiet" type="button" aria-label={t("rules.removeCondition")} disabled={busy || editing.conditions.length === 1} onclick={() => editing?.conditions.splice(i, 1)}>✕</button>
             </div>
           {/each}
-          <div><button class="btn small" type="button" disabled={busy || editing.conditions.length >= MAX_RULE_ITEMS} onclick={addCondition}>+ {t("rules.addCondition")}</button></div>
+          <div><button class="btn" type="button" disabled={busy || editing.conditions.length >= MAX_RULE_ITEMS} onclick={addCondition}>+ {t("rules.addCondition")}</button></div>
         </fieldset>
 
         <fieldset>
@@ -336,10 +327,10 @@
                   onchange={(v) => (action.folder = v)}
                 />
               {/if}
-              <button class="btn quiet small" type="button" aria-label={t("rules.removeAction")} disabled={busy || editing.actions.length === 1} onclick={() => editing?.actions.splice(i, 1)}>✕</button>
+              <button class="btn quiet" type="button" aria-label={t("rules.removeAction")} disabled={busy || editing.actions.length === 1} onclick={() => editing?.actions.splice(i, 1)}>✕</button>
             </div>
           {/each}
-          <div><button class="btn small" type="button" disabled={busy || editing.actions.length >= MAX_RULE_ITEMS} onclick={addAction}>+ {t("rules.actionAria")}</button></div>
+          <div><button class="btn" type="button" disabled={busy || editing.actions.length >= MAX_RULE_ITEMS} onclick={addAction}>+ {t("rules.actionAria")}</button></div>
         </fieldset>
 
         <label class="check"><input type="checkbox" bind:checked={editing.stopProcessing} disabled={busy} /> <span>{t("rules.stopProcessing")}</span></label>
@@ -392,6 +383,14 @@
   .exact {
     padding: 0 var(--space-2);
   }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .bar .new {
+    margin-inline-start: auto;
+  }
   .hint {
     margin: 0;
   }
@@ -410,7 +409,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: 14px 18px;
+    padding: 12px 16px;
   }
   .rtext {
     display: flex;
@@ -420,7 +419,7 @@
     min-width: 0;
   }
   .rname {
-    font-size: 13.5px;
+    font-size: var(--text-md);
     font-weight: 600;
     line-height: 1.35;
     overflow: hidden;
@@ -434,22 +433,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .icon {
-    flex: none;
-    min-height: 30px;
-    width: 30px;
-    padding: 0;
-  }
-  .small {
-    min-height: 28px;
-    padding: 3px 10px;
-    font-size: var(--text-sm);
-  }
   .editor {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    padding: 18px;
+    padding: 16px;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-card);
     background: var(--surface-raised);

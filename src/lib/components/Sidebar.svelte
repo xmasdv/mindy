@@ -549,7 +549,7 @@
   .item:hover { background: var(--nav-hover); }
   .item.selected { background: var(--nav-selected-bg); color: var(--nav-selected-text); font-weight: 600; }
   .item.selected > :global(svg:not(.provider)) { color: var(--nav-selected-icon); }
-  .item.selected .badge { background: var(--nav-selected-badge); color: var(--nav-selected-text); }
+  .item.selected .badge { color: var(--nav-selected-text); }
   .item:focus-visible {
     outline: 2px solid var(--nav-focus);
     outline-offset: -2px;
@@ -563,11 +563,9 @@
   }
   .badge {
     flex: none;
-    min-width: 18px;
-    padding: 0 6px;
+    padding: 0 2px;
     border-radius: var(--radius-pill);
-    background: var(--nav-badge);
-    color: var(--nav-badge-text);
+    color: var(--nav-text-secondary);
     font-size: var(--text-xs);
     font-weight: 600;
     text-align: center;
