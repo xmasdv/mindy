@@ -12,6 +12,7 @@ import { deleteSummaryMessage } from "../list-actions";
 import { crossMoveProgressText, crossMoveSummaryText, emptyTally, tallyResults, targetLabel } from "../move-targets";
 import { spamToastMessage } from "../spam";
 import { missingRole, RolePromptCancelled } from "../special-folders";
+import { UndoToast } from "../undo-toast";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ListStore } from "../stores/list.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
@@ -209,6 +210,15 @@ function openNeighbour(s: ActionsContext, index: number) {
 
 // ---------- Undo move, archive, junk and Trash ----------
 
+/** The one Undo toast of each undo stack. */
+const undoToasts = new WeakMap<UndoMoveStack, UndoToast>();
+
+function undoToastOf(s: ActionsContext): UndoToast {
+  let toast = undoToasts.get(s.undoMoves);
+  if (!toast) undoToasts.set(s.undoMoves, (toast = new UndoToast(s.undoMoves)));
+  return toast;
+}
+
 function refreshUndoFolders(s: ActionsContext, folders: { accountId: string; folder: string }[]) {
   const byAccount = new Map<string, Set<string>>();
   for (const { accountId, folder } of folders) {
@@ -256,6 +266,7 @@ export async function undoLastMove(s: ActionsContext) {
   if (s.selection.batchBusy || s.selection.specialBusy) return;
   const entry = s.undoMoves.pop();
   if (!entry) return;
+  undoToastOf(s).sync((id) => undoMoveById(s, id));
   await runUndoEntry(s, entry);
 }
 
@@ -279,8 +290,7 @@ function recordUndoToast(
     toasts.success(text);
     return;
   }
-  const primaryId = pushed.ids[0];
-  toasts.offer(text, { label: t("common.undo"), run: () => void undoMoveById(s, primaryId) }, 8000, "success");
+  undoToastOf(s).offer(text, pushed.ids[0], (id) => undoMoveById(s, id));
 }
 
 // ---------- Flags ----------

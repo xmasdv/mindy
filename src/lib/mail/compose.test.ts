@@ -7,12 +7,18 @@ import { ListStore } from "../stores/list.svelte";
 import { ReaderStore } from "../stores/reader.svelte";
 import { UiStore } from "../stores/ui.svelte";
 import { toasts } from "../toast.svelte";
-import type { Account, DraftRef } from "../types";
+import type { Account, DraftRef, MessageDetail } from "../types";
 import { composeTo, resumeDraft, startCompose, type ComposeContext } from "./compose";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
 const account = { id: "acc-1", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account;
+
+const loaded = {
+  accountId: "acc-1", folder: "INBOX", uid: 7, uidValidity: 1, subject: "Hi", date: "2026-12-30T10:00:00Z",
+  from: [{ name: "Grace", email: "grace@example.com" }], to: [], cc: [], replyTo: [], references: [], attachments: [],
+  html: "<p>Hi</p>", text: "Hi",
+} as unknown as MessageDetail;
 
 function makeContext(): ComposeContext {
   const accounts = new AccountsStore();
@@ -63,6 +69,27 @@ describe("startCompose multi-window", () => {
 
     expect(openWindow).toHaveBeenCalledWith(account.id);
     expect(ctx.composer.draft).not.toBeNull();
+  });
+
+  it("replies as soon as the message being loaded is on screen", () => {
+    const ctx = makeContext();
+    ctx.reader.openKey = "k";
+    ctx.reader.detailLoading = true;
+    startCompose(ctx, "reply");
+    expect(ctx.composer.draft).toBeNull();
+    ctx.reader.showDetail(loaded);
+    expect(ctx.composer.draft?.mode).toBe("reply");
+  });
+
+  it("forgets the reply when another message is opened or the reader is closed first", () => {
+    const ctx = makeContext();
+    ctx.reader.openKey = "k";
+    ctx.reader.detailLoading = true;
+    startCompose(ctx, "reply");
+    ctx.reader.close();
+    ctx.reader.openKey = "other";
+    ctx.reader.showDetail(loaded);
+    expect(ctx.composer.draft).toBeNull();
   });
 
   it("keeps replies/forwards unchanged when an inline composer is already open", () => {

@@ -241,6 +241,8 @@ export const en = {
   "compose.dialog.retryTitle": "Send again?",
   "compose.dialog.retryMessage": "The previous delivery may have succeeded. Check Sent first to avoid sending a duplicate.",
   "compose.dialog.retryConfirm": "Send again",
+  "compose.size.used": "{size} of 25 MB · about {encoded} when sent",
+  "compose.size.near": "Close to the limit; some servers may refuse it.",
   "compose.notice.overLimit": "Attachments total {size}; the limit is 25 MB. Remove some files to send.",
   "compose.notice.imagesBlocked": "Remote images in this draft are hidden. Saving is paused until you choose.",
   "compose.notice.removeImages": "Remove images and continue",

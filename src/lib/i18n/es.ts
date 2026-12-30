@@ -238,6 +238,8 @@ export const es = {
   "compose.dialog.retryTitle": "¿Enviar de nuevo?",
   "compose.dialog.retryMessage": "Es posible que el envío anterior se haya completado. Revisa Enviados para evitar enviar un duplicado.",
   "compose.dialog.retryConfirm": "Enviar de nuevo",
+  "compose.size.used": "{size} de 25 MB · unos {encoded} al enviarse",
+  "compose.size.near": "Cerca del límite; algunos servidores podrían rechazarlo.",
   "compose.notice.overLimit": "Los archivos adjuntos suman {size}; el límite es 25 MB. Quita algunos archivos para enviar.",
   "compose.notice.imagesBlocked": "Las imágenes remotas de este borrador están ocultas. El guardado queda en pausa hasta que elijas.",
   "compose.notice.removeImages": "Quitar imágenes y continuar",

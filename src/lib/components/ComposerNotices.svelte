@@ -34,6 +34,12 @@
 {/if}
 {#if c.overLimit}
   <p class="note warn" class:flush={inline}><Icon name="alert" size={14} /> {t("compose.notice.overLimit", { size: formatSize(c.attachmentBytes) })}</p>
+{:else if c.sizeLevel !== "hidden"}
+  <div class={["size", c.sizeLevel === "near" && "near"]} class:flush={inline}>
+    <span class="bar" aria-hidden="true"><span style:width={`${Math.max(2, c.sizeRatio * 100)}%`}></span></span>
+    <span class="size-text">{t("compose.size.used", { size: formatSize(c.attachmentBytes), encoded: formatSize(c.encodedBytes) })}</span>
+    <span class="size-near" role="status">{c.sizeLevel === "near" ? t("compose.size.near") : ""}</span>
+  </div>
 {/if}
 {#if c.imagesBlocked}
   <div class="note" class:flush={inline} role="status">
@@ -105,6 +111,38 @@
     font-size: var(--text-sm);
     color: var(--text-secondary);
   }
+  .size {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px var(--space-2);
+    margin: 0 var(--space-5) var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .size.flush {
+    margin-top: var(--space-2);
+  }
+  .bar {
+    flex: none;
+    width: 72px;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--border-default);
+    overflow: hidden;
+  }
+  .bar > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--text-secondary);
+  }
+  .near .size-near {
+    color: var(--status-warning);
+  }
+  .near .bar > span {
+    background: var(--status-warning);
+  }
   .alert {
     margin: 0 var(--space-5) var(--space-2);
   }
@@ -117,6 +155,7 @@
     overflow: visible;
   }
   .note.flush,
+  .size.flush,
   .alert.flush {
     margin-left: 0;
     margin-right: 0;

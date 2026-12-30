@@ -7,6 +7,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { api, isTauri } from "#lib/api";
 import { userMessage } from "#lib/errors";
 import { applySignature, composeHtml, inlineImageBytes, refreshRawSignatures, removeMissingRawSignatures } from "#lib/editor/extensions";
+import { encodedSize, sizeLevel } from "#lib/compose-size";
 import { signatureKindFor } from "#lib/signatures";
 import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
 import { plainTextToHtml } from "#lib/os-open";
@@ -109,6 +110,10 @@ export class ComposeController {
     this.files.reduce((sum, f) => sum + f.size, 0) + this.forwarded.reduce((sum, f) => sum + f.size, 0) + inlineImageBytes(this.editorHtml),
   );
   readonly overLimit = $derived(this.attachmentBytes > MAX_ATTACHMENT_BYTES);
+  readonly sizeLevel = $derived(sizeLevel(this.attachmentBytes, MAX_ATTACHMENT_BYTES, this.files.length + this.forwarded.length));
+  readonly sizeRatio = $derived(Math.min(1, this.attachmentBytes / MAX_ATTACHMENT_BYTES));
+  /** Approximate size of the sent message, base64 overhead and body included. */
+  readonly encodedBytes = $derived(encodedSize(this.attachmentBytes, this.editorHtml));
 
   constructor(initial: ComposeDraft, inline: boolean, options?: ComposeControllerOptions) {
     this.inline = inline;

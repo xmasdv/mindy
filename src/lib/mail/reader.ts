@@ -129,7 +129,7 @@ export async function open(s: ReaderContext, key: string) {
     // get_message reads with BODY[] and so marks the message seen on the server: undo that when deferring.
     const reverted = defer ? keepUnread(s, key, ref) : null;
     if (token !== s.reader.detailToken) return;
-    s.reader.detail = detail;
+    s.reader.showDetail(detail);
     if (reverted) void reverted.then((ok) => { if (ok && s.reader.openKey === key && token === s.reader.detailToken) scheduleRead(s, key); });
     else if (wasUnread) void s.refreshStatus(ref.accountId, [ref.folder]);
   } catch (e) {

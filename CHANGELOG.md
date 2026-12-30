@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Message size while composing (#221):** with files attached, the composer shows how much of the 25 MB limit is used and about how large the message will be once sent, and warns from 20 MB on, before sending is refused.
+
+### Changed
+
+- **One Undo toast for several actions in a row:** archiving, moving or deleting messages one after another no longer piles up toasts. **Undo** reverses the latest action and then offers the one before.
+
+### Fixed
+
+- **Reply, reply all and forward shortcuts right after opening a message** no longer get lost while the message loads: the reply opens as soon as it is on screen.
+
 ## [1.9.0] - 2026-12-29
 
 ### Added

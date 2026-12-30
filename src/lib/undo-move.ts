@@ -25,6 +25,11 @@ export class UndoMoveStack {
     return this.entries.length ? this.entries[this.entries.length - 1] : null;
   }
 
+  /** Whether the entry containing `groupId` can still be undone. */
+  has(groupId: number): boolean {
+    return this.entries.some((e) => e.ids.includes(groupId));
+  }
+
   /** Pushes an undoable action onto the stack; drops the oldest past UNDO_MOVE_CAP. */
   push(entry: UndoMoveEntry): UndoMoveEntry | null {
     const ids = entry.ids.filter((id) => Number.isInteger(id) && id > 0);
