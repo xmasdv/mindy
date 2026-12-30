@@ -128,11 +128,20 @@ describe("inline-image helpers", () => {
       configurable: true,
     });
 
-    await copyInlineImage(makeLoadedImg(PNG_DATA_URI));
+    const copying = copyInlineImage(makeLoadedImg(PNG_DATA_URI));
+    // Before any await: WebKit only accepts a write made inside the user's click.
     expect(write).toHaveBeenCalledTimes(1);
+    await copying;
     const [arg] = write.mock.calls[0];
     expect(arg).toHaveLength(1);
-    expect((arg[0] as unknown as { items: Record<string, Blob> }).items["image/png"].type).toBe("image/png");
+    const blob = await (arg[0] as unknown as { items: Record<string, Promise<Blob>> }).items["image/png"];
+    expect(blob.type).toBe("image/png");
+
+    // The reason of a failed extraction wins over the clipboard's generic refusal.
+    write.mockRejectedValueOnce(new Error("NotAllowedError"));
+    const unloaded = document.createElement("img");
+    unloaded.setAttribute("src", "https://cdn.example.com/a.png");
+    await expect(copyInlineImage(unloaded)).rejects.toMatchObject({ code: "invalid_image" });
   });
 
   it("preserves original bytes and extension for data:image/jpeg when saving", async () => {

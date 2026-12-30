@@ -181,13 +181,23 @@ export async function extractInlineImagePngBlob(img: HTMLImageElement): Promise<
   return await rasterizeImageToPngBlob(img);
 }
 
-/** Copies an already-loaded inline image to the system clipboard as `image/png`. */
+/**
+ * Copies an already-loaded inline image to the system clipboard as `image/png`.
+ * `write` is called synchronously with a pending blob: WebKit (macOS, Linux) refuses clipboard writes
+ * that start after an `await`, because the user's click no longer counts.
+ */
 export async function copyInlineImage(img: HTMLImageElement): Promise<void> {
-  const blob = await extractInlineImagePngBlob(img);
   if (typeof navigator === "undefined" || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
     throw new InlineImageError("clipboard_unavailable");
   }
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  const blob = extractInlineImagePngBlob(img);
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  } catch (error) {
+    // A failed extraction is the real reason; the clipboard only reports a generic refusal.
+    await blob;
+    throw error;
+  }
 }
 
 /**
