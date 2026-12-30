@@ -274,6 +274,9 @@ export const api = {
   /** Sends an RFC 6047 iMIP METHOD:REPLY RSVP over the account's SMTP transport. */
   sendImipReply: (input: ImipReplyInput) => call<SendResult>("send_imip_reply", { input }),
   saveAttachment: (message: MessageRef, index: number) => call<string | null>("save_attachment", { message, index }),
+  /** Saves an inline message image via the native save dialog and attachment safety checks; null when cancelled. */
+  saveInlineImage: (bytes: number[], suggestedName: string) =>
+    call<string | null>("save_inline_image", { bytes, suggestedName }),
   openAttachment: (message: MessageRef, index: number) => call<null>("open_attachment", { message, index }),
   saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>
     call<DraftSaved>("save_draft", { message, previous }),

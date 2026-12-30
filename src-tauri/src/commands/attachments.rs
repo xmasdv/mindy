@@ -178,6 +178,100 @@ async fn fetch_attachment(
         .await
 }
 
+/// Maximum size accepted when saving an inline image from the message reader (25 MiB).
+pub const MAX_INLINE_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+
+/// Safe image extensions allowed for the suggested filename in [`save_inline_image`].
+const SAFE_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"];
+
+/// Validates raw inline-image bytes before opening the save dialog: rejects
+/// empty payloads and payloads above [`MAX_INLINE_IMAGE_BYTES`].
+fn validate_inline_image_bytes(bytes: &[u8]) -> AppResult<()> {
+    if bytes.is_empty() {
+        return Err(AppError::rejected(
+            invalid::IMAGE_UNREADABLE,
+            "Inline image payload is empty",
+        ));
+    }
+    if bytes.len() > MAX_INLINE_IMAGE_BYTES {
+        return Err(AppError::rejected(
+            invalid::IMAGE_TOO_BIG,
+            "Inline image exceeds the 25 MiB size limit",
+        ));
+    }
+    Ok(())
+}
+
+/// Sanitizes a suggested inline-image filename for the native save dialog,
+/// reusing [`attachment_safety::safe_attachment_name`] and guaranteeing a
+/// non-hidden name with a safe image extension (defaulting to `image.png`).
+fn sanitize_inline_image_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "image.png".to_string();
+    }
+    let cleaned = attachment_safety::safe_attachment_name(trimmed);
+    let cleaned = cleaned.trim_start_matches(['.', ' ']);
+    if cleaned.is_empty()
+        || (cleaned == "attachment" && !trimmed.eq_ignore_ascii_case("attachment"))
+    {
+        return "image.png".to_string();
+    }
+    let candidate = match cleaned.rsplit_once('.') {
+        Some((stem, ext)) if SAFE_IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()) => {
+            let stem = stem.trim_matches(['.', ' ']);
+            let stem = if stem.is_empty() { "image" } else { stem };
+            format!("{stem}.{}", ext.to_ascii_lowercase())
+        }
+        Some((stem, _)) => {
+            let stem = stem.trim_matches(['.', ' ']);
+            let stem = if stem.is_empty() { "image" } else { stem };
+            format!("{stem}.png")
+        }
+        None => format!("{cleaned}.png"),
+    };
+    attachment_safety::safe_attachment_name(&candidate)
+}
+
+/// Saves an inline image from the message reader to a path the user picks.
+/// Enforces [`MAX_INLINE_IMAGE_BYTES`], sanitizes the suggested filename, and
+/// writes through Mindy's [`attachment_safety`] flow (confirming risky names
+/// and applying Windows Attachment Manager scan / Mark-of-the-Web).
+#[tauri::command]
+pub async fn save_inline_image(
+    app: AppHandle,
+    bytes: Vec<u8>,
+    suggested_name: String,
+) -> AppResult<Option<String>> {
+    validate_inline_image_bytes(&bytes)?;
+    let file_name = sanitize_inline_image_name(&suggested_name);
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name(file_name)
+        .save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::rejected(invalid::SAVE_LOCATION, e.to_string()))?;
+    let locale = app.state::<Language>().read();
+    let handle = app.clone();
+    let saved = save_checked(
+        &path,
+        &bytes,
+        move |risk| native_confirm(&handle, locale, &risk),
+        attachment_safety::scan_and_mark,
+        attachment_safety::write_mark_of_the_web,
+    )
+    .await?;
+    Ok(saved.then(|| path.to_string_lossy().into_owned()))
+}
+
 /// Saves an attachment to a path the user picks (risky names are confirmed).
 #[tauri::command]
 pub async fn save_attachment(
@@ -783,5 +877,50 @@ mod tests {
         .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inline_image_validation_rejects_empty_and_oversized_payloads() {
+        let empty = validate_inline_image_bytes(&[]).unwrap_err();
+        assert_eq!(empty.kind(), crate::error::ErrorKind::Invalid);
+        assert_eq!(empty.detail().as_deref(), Some(invalid::IMAGE_UNREADABLE));
+
+        assert!(validate_inline_image_bytes(&[0x89, b'P', b'N', b'G']).is_ok());
+
+        let exact = vec![0u8; MAX_INLINE_IMAGE_BYTES];
+        assert!(validate_inline_image_bytes(&exact).is_ok());
+
+        let oversized = vec![0u8; MAX_INLINE_IMAGE_BYTES + 1];
+        let err = validate_inline_image_bytes(&oversized).unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Invalid);
+        assert_eq!(err.detail().as_deref(), Some(invalid::IMAGE_TOO_BIG));
+    }
+
+    #[test]
+    fn inline_image_name_sanitizes_paths_bidi_reserved_and_enforces_safe_extension() {
+        assert_eq!(sanitize_inline_image_name(""), "image.png");
+        assert_eq!(sanitize_inline_image_name("   "), "image.png");
+        assert_eq!(sanitize_inline_image_name("..."), "image.png");
+        assert_eq!(sanitize_inline_image_name("photo.JPG"), "photo.jpg");
+        assert_eq!(sanitize_inline_image_name("banner.webp"), "banner.webp");
+        assert_eq!(sanitize_inline_image_name("anim.gif"), "anim.gif");
+        assert_eq!(sanitize_inline_image_name("chart"), "chart.png");
+        assert_eq!(sanitize_inline_image_name("CON.png"), "_CON.png");
+        assert_eq!(sanitize_inline_image_name("..CON.png"), "_CON.png");
+        assert_eq!(
+            sanitize_inline_image_name("invoice\u{202E}gnp.exe"),
+            "invoicegnp.png"
+        );
+        assert_eq!(sanitize_inline_image_name("photo.png.exe"), "photo.png.png");
+        for raw in ["../../etc/passwd", "..\\..\\evil.png", "../../evil.exe"] {
+            let clean = sanitize_inline_image_name(raw);
+            assert!(!clean.contains(['/', '\\']), "{clean}");
+            assert!(!clean.starts_with('.'), "{clean}");
+            assert!(clean.ends_with(".png"), "{clean}");
+        }
+        let long = format!("{}.webp", "a".repeat(300));
+        let capped = sanitize_inline_image_name(&long);
+        assert_eq!(capped.chars().count(), 200);
+        assert!(capped.ends_with(".webp"));
     }
 }

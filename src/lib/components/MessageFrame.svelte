@@ -1,12 +1,15 @@
 <script lang="ts">
   import { isPainted } from "#lib/painted";
-  import { openExternal } from "#lib/api";
+  import { api, openExternal } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { t } from "#lib/i18n";
   import { toasts } from "#lib/toast.svelte";
-  import { blocksFrameContextMenu } from "#lib/frame-menu";
+  import { blocksFrameContextMenu, frameClientPoint, inlineImageFromTarget } from "#lib/frame-menu";
+  import { copyInlineImage, extractInlineImageForSave, InlineImageError } from "#lib/inline-image";
   import { applyZoomAction, loadZoom, saveZoom, zoomKeyAction, zoomWheelAction, ZOOM_DEFAULT, type ZoomAction } from "#lib/reader-zoom";
   import { createLinkGate, labelOf } from "#lib/link-safety";
   import LinkWarningDialog from "./LinkWarningDialog.svelte";
+  import Menu from "./Menu.svelte";
   import { createHeightGuard, createMeasureScheduler, frameHeight } from "#lib/frame-size";
   import { theme } from "#lib/theme.svelte";
   import { adaptDarkMailHtml, adaptLightMailHtml, DARK_MAIL_PALETTE } from "#lib/dark-mail";
@@ -110,6 +113,44 @@
   }
 
   let pending = $state<{ href: string; shownHost: string; realHost: string } | null>(null);
+  let imageMenu = $state<{ x: number; y: number; img: HTMLImageElement } | null>(null);
+  const imageMenuItems = $derived.by(() => {
+    const img = imageMenu?.img;
+    if (!img) return [];
+    return [
+      { label: t("reader.image.copy"), icon: "copy", run: () => void handleCopyImage(img) },
+      { label: t("reader.image.save"), icon: "download", run: () => void handleSaveImage(img) },
+    ];
+  });
+
+  async function handleCopyImage(img: HTMLImageElement) {
+    try {
+      await copyInlineImage(img);
+      toasts.success(t("reader.image.copied"));
+    } catch (error) {
+      if (error instanceof InlineImageError && error.code === "cross_origin") {
+        toasts.error(t("reader.image.copyCrossOrigin"));
+      } else {
+        toasts.error(t("reader.image.copyFailed"));
+      }
+    }
+  }
+
+  async function handleSaveImage(img: HTMLImageElement) {
+    try {
+      const { bytes, suggestedName } = await extractInlineImageForSave(img);
+      const path = await api.saveInlineImage(Array.from(bytes), suggestedName);
+      if (path) toasts.success(t("reader.image.saved", { path }));
+    } catch (error) {
+      if (error instanceof InlineImageError && error.code === "cross_origin") {
+        toasts.error(t("reader.image.saveCrossOrigin"));
+      } else if (error instanceof InlineImageError) {
+        toasts.error(t("reader.image.saveReadFailed"));
+      } else {
+        toasts.error(t("reader.image.saveFailed", { reason: userMessage(error) }));
+      }
+    }
+  }
 
   function open(href: string) {
     openExternal(href)
@@ -159,13 +200,27 @@
     doc.addEventListener("click", onclick, true);
     doc.addEventListener("auxclick", onclick, true);
     doc.addEventListener("mouseover", onover);
-    // The page-level suppression does not reach this document: the native menu stays only to copy selected text, never on links.
+    // The page-level suppression does not reach this document: inline images get Mindy's own menu,
+    // and the native menu stays only to copy selected text, never on links.
     const oncontext = (event: MouseEvent) => {
+      const img = inlineImageFromTarget(event.target);
+      if (img) {
+        event.preventDefault();
+        const point = frameClientPoint(frame.getBoundingClientRect(), event);
+        imageMenu = { x: point.x, y: point.y, img };
+        return;
+      }
+      imageMenu = null;
       if (blocksFrameContextMenu(event.target as Element | null, doc.getSelection()?.toString() ?? "")) event.preventDefault();
     };
+    const onpointerdown = () => {
+      if (imageMenu) imageMenu = null;
+    };
     doc.addEventListener("contextmenu", oncontext);
+    doc.addEventListener("pointerdown", onpointerdown, true);
     guardCleanup = () => {
       doc.removeEventListener("contextmenu", oncontext);
+      doc.removeEventListener("pointerdown", onpointerdown, true);
       doc.removeEventListener("click", onclick, true);
       doc.removeEventListener("auxclick", onclick, true);
       doc.removeEventListener("mouseover", onover);
@@ -271,6 +326,7 @@
 
   $effect(() => {
     void srcdoc;
+    imageMenu = null;
     watchForDocument();
     height = INITIAL_HEIGHT;
     guard.reset(INITIAL_HEIGHT);
@@ -296,6 +352,15 @@
   {onload}
 ></iframe>
 {#if indicator}<div class="zoom-indicator" role="status">{zoom}%</div>{/if}
+{#if imageMenu}
+  <Menu
+    x={imageMenu.x}
+    y={imageMenu.y}
+    label={t("reader.image.menuLabel")}
+    items={imageMenuItems}
+    onclose={() => (imageMenu = null)}
+  />
+{/if}
 {#if pending}
   <LinkWarningDialog
     shownHost={pending.shownHost}

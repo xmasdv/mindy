@@ -324,6 +324,16 @@ export const es = {
   "reader.bodyTitle": "Contenido del mensaje: {subject}",
   "reader.linkUnsupported": "Este tipo de enlace no se puede abrir.",
   "reader.linkOpenFailed": "No se pudo abrir el enlace.",
+  "reader.image.menuLabel": "Acciones de la imagen",
+  "reader.image.copy": "Copiar imagen",
+  "reader.image.save": "Guardar imagen como…",
+  "reader.image.copied": "Imagen copiada",
+  "reader.image.copyFailed": "No se pudo copiar la imagen.",
+  "reader.image.copyCrossOrigin": "No se pudo copiar esta imagen remota porque su servidor restringe el acceso directo.",
+  "reader.image.saved": "Guardado en {path}",
+  "reader.image.saveFailed": "No se pudo guardar la imagen: {reason}",
+  "reader.image.saveReadFailed": "No se pudieron leer los datos de la imagen.",
+  "reader.image.saveCrossOrigin": "No se pudo guardar esta imagen remota porque su servidor restringe el acceso directo.",
   "osOpen.noAccount": "Agrega una cuenta para redactar mensajes desde enlaces mailto.",
 
   // Invitaciones de calendario en línea (iMIP)

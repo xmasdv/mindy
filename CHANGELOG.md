@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Right-click menu on inline images in the message reader:** right-clicking any loaded inline image (including in conversations, standalone message windows, and images wrapped in links) now opens Mindy's menu with **Copy image** (in-memory PNG copy with zero extra network fetches) and **Save image as…** (native save dialog with filename sanitization and Windows Attachment Manager / Mark-of-the-Web safety checks).
+
 ## [1.9.0] - 2026-12-29
 
 ### Added
