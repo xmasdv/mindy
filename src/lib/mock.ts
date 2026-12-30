@@ -1505,6 +1505,10 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     case "save_attachment":
       return `C:\\Users\\demo\\Downloads\\attachment-${String(args.index)}`;
+    case "save_inline_image": {
+      const name = typeof args.suggestedName === "string" && args.suggestedName.trim() ? args.suggestedName.trim() : "image.png";
+      return `C:\\Users\\demo\\Downloads\\${name}`;
+    }
     case "load_address_book":
       return {
         contacts: structuredClone(bookContacts),

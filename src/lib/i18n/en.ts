@@ -329,6 +329,16 @@ export const en = {
   "reader.bodyTitle": "Message body: {subject}",
   "reader.linkUnsupported": "This link type can’t be opened.",
   "reader.linkOpenFailed": "Could not open the link.",
+  "reader.image.menuLabel": "Image actions",
+  "reader.image.copy": "Copy image",
+  "reader.image.save": "Save image as…",
+  "reader.image.copied": "Image copied",
+  "reader.image.copyFailed": "Could not copy the image.",
+  "reader.image.copyCrossOrigin": "Could not copy this remote image because its server restricts direct access.",
+  "reader.image.saved": "Saved to {path}",
+  "reader.image.saveFailed": "Could not save image: {reason}",
+  "reader.image.saveReadFailed": "Could not read the image data.",
+  "reader.image.saveCrossOrigin": "Could not save this remote image because its server restricts direct access.",
   "osOpen.noAccount": "Add an account to compose messages from mailto links.",
 
   // Inline calendar invitations (iMIP)
